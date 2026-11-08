@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.ups-panel</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@PREFIX@/bin/python3</string>
+    <string>-I</string>
+    <string>@PREFIX@/etc/ups-panel/ups-panel.py</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardErrorPath</key><string>@HOME@/Library/Logs/ups-panel.log</string>
+  <key>StandardOutPath</key><string>@HOME@/Library/Logs/ups-panel.log</string>
+</dict>
+</plist>

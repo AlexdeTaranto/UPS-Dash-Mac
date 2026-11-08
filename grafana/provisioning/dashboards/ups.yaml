@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: UPS
+    type: file
+    allowUiUpdates: true
+    options:
+      path: @PREFIX@/etc/grafana/dashboards

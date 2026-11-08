@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.apcupsd.apcupsd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/sbin/apcupsd-modbusfix-start</string>
+		<string>-f</string>
+		<string>@PREFIX@/etc/apcupsd/apcupsd.conf</string>
+		<string>-b</string>
+	</array>
+	<key>UserName</key>
+	<string>root</string>
+	<key>GroupName</key>
+	<string>wheel</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+</dict>
+</plist>

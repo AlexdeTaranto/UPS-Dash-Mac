@@ -1,0 +1,11 @@
+# UPS monitoring.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+scrape_configs:
+  - job_name: ups
+    static_configs:
+      - targets: ["127.0.0.1:9273"]
+  - job_name: ups_energy
+    static_configs:
+      - targets: ["127.0.0.1:9274"]

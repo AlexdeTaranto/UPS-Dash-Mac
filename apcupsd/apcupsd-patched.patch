@@ -1,0 +1,918 @@
+diff --git a/include/apc.h b/include/apc.h
+index fd347f8c..d1b3f755 100644
+--- a/include/apc.h
++++ b/include/apc.h
+@@ -144,6 +144,7 @@
+ #include "drivers.h"
+ #include "nis.h"
+ #include "extern.h"
++#include "ctlsock.h"
+ 
+ /* System includes conditionally included */
+ 
+diff --git a/include/ctlsock.h b/include/ctlsock.h
+new file mode 100644
+index 00000000..9a8ece2b
+--- /dev/null
++++ b/include/ctlsock.h
+@@ -0,0 +1,58 @@
++/*
++ * ctlsock.h
++ *
++ * Local control socket: lets an administrator send commands (self-test,
++ * calibration, alarm test, UPS output shutdown/restart) to the running
++ * daemon without stopping it.
++ */
++
++/*
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of version 2 of the GNU General
++ * Public License as published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++ * General Public License for more details.
++ */
++
++#ifndef _CTLSOCK_H
++#define _CTLSOCK_H
++
++/* Shortest and longest UPS turn-off delay accepted for "restart"/"poweroff" */
++#define CTL_MIN_OFF_DELAY  30
++#define CTL_MAX_OFF_DELAY  600
++
++/*
++ * A command passed from the control socket thread to the device thread,
++ * which hands it to the driver via device_entry_point(DEVICE_CMD_CONTROL).
++ */
++struct CtlRequest {
++   char cmd[32];        /* command name, from the allowlist in ctlsock.c */
++   int arg;             /* numeric argument (off delay in seconds), or 0 */
++   bool ok;             /* set by the driver */
++   bool halt_host;      /* set by the driver: shut this computer down now */
++   char reply[256];     /* set by the driver: human-readable result */
++};
++
++/*
++ * Read CONTROLSOCKET / CONTROLGROUP from apcupsd-control.conf next to the
++ * main config file, if present. Keeping them out of apcupsd.conf lets stock
++ * tools that parse it (apcaccess, apctest) keep working.
++ */
++void ctl_read_config(UPSINFO *ups, const char *cfgfile);
++
++/* Control socket thread (started from apcupsd.c when CONTROLSOCKET is set) */
++void do_control(UPSINFO *ups);
++
++/* True if a command is waiting for the device thread */
++bool ctl_pending(void);
++
++/* Run a waiting command, if any. Called only from the device thread. */
++void ctl_process(UPSINFO *ups);
++
++/* Shut this computer down the same way a power failure does (action.c) */
++void control_shutdown(UPSINFO *ups, const char *why);
++
++#endif /* _CTLSOCK_H */
+diff --git a/include/drivers.h b/include/drivers.h
+index e67bf29e..b7a10628 100644
+--- a/include/drivers.h
++++ b/include/drivers.h
+@@ -143,6 +143,7 @@ typedef struct upsdriver {
+ #define DEVICE_CMD_GET_SELFTEST_MSG 0x02
+ #define DEVICE_CMD_CHECK_SELFTEST   0x03
+ #define DEVICE_CMD_SET_DUMB_MODE    0x04
++#define DEVICE_CMD_CONTROL          0x05  /* data: CtlRequest* (ctlsock.h) */
+ 
+ /* Support routines. */
+ UpsDriver *attach_driver(UPSINFO *ups);
+diff --git a/include/struct.h b/include/struct.h
+index ba80ea72..22410a5d 100644
+--- a/include/struct.h
++++ b/include/struct.h
+@@ -332,6 +332,8 @@ class UPSINFO {
+    int percent;                    /* shutdown when batt % less than this */
+    int runtime;                    /* shutdown when runtime less than this */
+    char nisip[64];                 /* IP for NIS */
++   char ctlsock[APC_FILENAME_MAX]; /* control socket path, empty = off */
++   char ctlgroup[64];              /* group allowed to use control socket */
+    int statusport;                 /* NIS port */
+    int netstats;                   /* turn on/off network status */
+    int logstats;                   /* turn on/off logging of status info */
+diff --git a/platforms/etc/apcupsd.conf.in b/platforms/etc/apcupsd.conf.in
+index f6bfa251..ac63fc72 100644
+--- a/platforms/etc/apcupsd.conf.in
++++ b/platforms/etc/apcupsd.conf.in
+@@ -100,6 +100,25 @@ DEVICE @SERIALDEV@
+ #   situations.
+ #POLLTIME 60
+ 
++# CONTROLSOCKET <path>
++#   (May also be set, with CONTROLGROUP, in apcupsd-control.conf in the same
++#   directory as this file, which keeps this file readable by older apcupsd
++#   tools that reject unknown settings.)
++#   Unix domain socket on which apcupsd accepts one-line commands while it
++#   runs (MODBUS driver only): status, selftest, calibrate-start,
++#   calibrate-stop, beeper-test, mute, unmute, cancel-shutdown,
++#   outlet-test <s>, restart <s>, poweroff <s>. "restart" and "poweroff" set
++#   the UPS turn-off delay to <s> seconds (30-600), send the outlet command,
++#   check that the UPS countdown is running, and only then shut this
++#   computer down as for a power failure. Each reply is one line starting
++#   with OK or ERR. Leave unset (the default) to disable.
++#CONTROLSOCKET /var/run/apcupsd.ctl
++
++# CONTROLGROUP <group>
++#   Group allowed to use CONTROLSOCKET (socket mode 0660). When unset, only
++#   root may use it (mode 0600).
++#CONTROLGROUP admin
++
+ # LOCKFILE <path to lockfile>
+ #   Path for device lock file. This is the directory into which the lock file
+ #   will be written. The directory must already exist; apcupsd will not create
+diff --git a/src/Makefile b/src/Makefile
+index 0de6d468..bb708d2e 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -12,7 +12,7 @@ win32_DIR: lib_DIR
+ # CGI requires win32, but only if building for win32
+ cgi_DIR: $(if $(WIN32),win32_DIR)
+ 
+-common_srcs     := options.c device.c reports.c action.c
++common_srcs     := options.c device.c reports.c action.c ctlsock.c
+ apcupsd_srcs    := apcupsd.c apcnis.c
+ apcaccess_srcs  := apcaccess.c
+ apctest_srcs    := apctest.c
+diff --git a/src/action.c b/src/action.c
+index f5d32472..ba8061cf 100644
+--- a/src/action.c
++++ b/src/action.c
+@@ -236,6 +236,17 @@ static void do_shutdown(UPSINFO *ups, int cmdtype)
+       powerfail(2);
+ }
+ 
++/*
++ * Shut this computer down exactly as for a power failure (apccontrol
++ * doshutdown), on request from the control socket.
++ */
++void control_shutdown(UPSINFO *ups, const char *why)
++{
++   log_event(ups, LOG_ALERT, "%s", why);
++   log_event(ups, event_msg[CMDDOSHUTDOWN].level, event_msg[CMDDOSHUTDOWN].msg);
++   do_shutdown(ups, CMDDOSHUTDOWN);
++}
++
+ /* These are the different "states" that the UPS can be in. */
+ enum a_state {
+    st_PowerFailure,
+diff --git a/src/apcupsd.c b/src/apcupsd.c
+index 6f7f4f62..43035674 100644
+--- a/src/apcupsd.c
++++ b/src/apcupsd.c
+@@ -177,6 +177,7 @@ int main(int argc, char *argv[])
+ 
+    check_for_config(ups, cfgfile);
+    Dmsg(10, "Config file %s processed.\n", cfgfile);
++   ctl_read_config(ups, cfgfile);
+ 
+    /*
+     * Disallow --kill-on-powerfail in conjunction with simple signaling
+@@ -251,6 +252,12 @@ int main(int argc, char *argv[])
+       Dmsg(10, "NIS thread started.\n");
+    }
+ 
++   /* Local control socket */
++   if (ups->ctlsock[0]) {
++      start_thread(ups, do_control, "apcctl", argv[0]);
++      Dmsg(10, "Control socket thread started.\n");
++   }
++
+    log_event(ups, LOG_NOTICE,
+       "apcupsd " APCUPSD_RELEASE " (" ADATE ") " APCUPSD_HOST " startup succeeded");
+ 
+diff --git a/src/ctlsock.c b/src/ctlsock.c
+new file mode 100644
+index 00000000..0145935e
+--- /dev/null
++++ b/src/ctlsock.c
+@@ -0,0 +1,327 @@
++/*
++ * ctlsock.c
++ *
++ * Local control socket for apcupsd.
++ *
++ * When CONTROLSOCKET is set in apcupsd.conf, apcupsd listens on that Unix
++ * domain socket for one-line commands such as "selftest" or "restart 120".
++ * The socket is owned by root and the group named by CONTROLGROUP (mode
++ * 0660), or root only (mode 0600) when no group is set, so file permissions
++ * decide who may send commands.
++ *
++ * Commands are not run on this thread: they are handed to the device thread,
++ * which owns the UPS connection, and run between status polls. The client
++ * gets one reply line, "OK <text>" or "ERR <text>", once the command has run.
++ */
++
++/*
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of version 2 of the GNU General
++ * Public License as published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++ * General Public License for more details.
++ */
++
++#include "apc.h"
++
++#ifndef HAVE_MINGW
++
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <grp.h>
++
++/* How long a client may wait for the device thread to run its command */
++#define CTL_REPLY_TIMEOUT 20
++
++/* Accepted commands. "arg" commands require a delay in seconds. */
++static const struct {
++   const char *name;
++   bool arg;
++} ctl_commands[] = {
++   { "status",          false },  /* outlet groups, delays, countdowns */
++   { "selftest",        false },
++   { "calibrate-start", false },
++   { "calibrate-stop",  false },
++   { "beeper-test",     false },
++   { "mute",            false },
++   { "unmute",          false },
++   { "cancel-shutdown", false },
++   { "restart",         true  },  /* shut host down, UPS output off, back on */
++   { "poweroff",        true  },  /* shut host down, UPS output off, stays off */
++   { "outlet-test",     true  },  /* "poweroff" on the UPS only, then cancel */
++   { NULL,              false }
++};
++
++/* Single-slot mailbox between the socket thread and the device thread */
++static pthread_mutex_t ctl_mutex = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t ctl_cond = PTHREAD_COND_INITIALIZER;
++static CtlRequest ctl_req;
++static volatile bool ctl_waiting = false;   /* request posted */
++static volatile bool ctl_running = false;   /* picked up by the device thread */
++static bool ctl_done = false;               /* request run, reply ready */
++
++bool ctl_pending(void)
++{
++   return ctl_waiting && !ctl_running;
++}
++
++void ctl_process(UPSINFO *ups)
++{
++   CtlRequest req;
++
++   P(ctl_mutex);
++   if (!ctl_waiting || ctl_running) {
++      V(ctl_mutex);
++      return;
++   }
++   req = ctl_req;
++   ctl_running = true;
++   V(ctl_mutex);
++
++   req.ok = false;
++   req.halt_host = false;
++   req.reply[0] = '\0';
++
++   if (!device_entry_point(ups, DEVICE_CMD_CONTROL, &req)) {
++      if (!req.reply[0])
++         snprintf(req.reply, sizeof(req.reply),
++            "command not supported by this UPS driver");
++      req.ok = false;
++   }
++
++   log_event(ups, req.ok ? LOG_NOTICE : LOG_WARNING,
++      "Control command \"%s\"%s: %s", req.cmd, req.ok ? "" : " failed",
++      req.reply);
++
++   P(ctl_mutex);
++   ctl_req = req;
++   ctl_waiting = false;
++   ctl_running = false;
++   ctl_done = true;
++   pthread_cond_broadcast(&ctl_cond);
++   V(ctl_mutex);
++
++   /* Only after the reply is handed over: this does not return quickly. */
++   if (req.ok && req.halt_host)
++      control_shutdown(ups, "Shutdown requested over the control socket");
++}
++
++/* Post a request and wait for the device thread to run it */
++static void ctl_submit(CtlRequest *req)
++{
++   struct timespec deadline;
++   struct timeval now;
++
++   P(ctl_mutex);
++   if (ctl_waiting) {
++      V(ctl_mutex);
++      req->ok = false;
++      snprintf(req->reply, sizeof(req->reply), "another command is running");
++      return;
++   }
++   ctl_req = *req;
++   ctl_waiting = true;
++   ctl_done = false;
++
++   gettimeofday(&now, NULL);
++   deadline.tv_sec = now.tv_sec + CTL_REPLY_TIMEOUT;
++   deadline.tv_nsec = now.tv_usec * 1000;
++   while (!ctl_done) {
++      if (pthread_cond_timedwait(&ctl_cond, &ctl_mutex, &deadline) == ETIMEDOUT)
++         break;
++   }
++
++   if (ctl_done) {
++      *req = ctl_req;
++      ctl_done = false;
++   } else if (!ctl_running) {
++      /* Never picked up (UPS thread busy or stuck): withdraw it, so it
++       * cannot run later when nobody is waiting for it any more. */
++      ctl_waiting = false;
++      req->ok = false;
++      snprintf(req->reply, sizeof(req->reply),
++         "UPS thread busy for %d s; command withdrawn, not run",
++         CTL_REPLY_TIMEOUT);
++   } else {
++      req->ok = false;
++      snprintf(req->reply, sizeof(req->reply),
++         "command still running after %d s; check the events log",
++         CTL_REPLY_TIMEOUT);
++   }
++   V(ctl_mutex);
++}
++
++/* Parse "name" or "name <seconds>". Returns false with req->reply set. */
++static bool ctl_parse(char *line, CtlRequest *req)
++{
++   char *name, *argp, *end, *save = NULL;
++   int i;
++
++   memset(req, 0, sizeof(*req));
++   name = strtok_r(line, " \t\r\n", &save);
++   argp = strtok_r(NULL, " \t\r\n", &save);
++
++   if (!name) {
++      snprintf(req->reply, sizeof(req->reply), "empty command");
++      return false;
++   }
++   for (i = 0; ctl_commands[i].name; i++)
++      if (strcmp(name, ctl_commands[i].name) == 0)
++         break;
++   if (!ctl_commands[i].name) {
++      snprintf(req->reply, sizeof(req->reply), "unknown command");
++      return false;
++   }
++   strlcpy(req->cmd, name, sizeof(req->cmd));
++
++   if (ctl_commands[i].arg) {
++      long v = argp ? strtol(argp, &end, 10) : -1;
++      if (!argp || *end || v < CTL_MIN_OFF_DELAY || v > CTL_MAX_OFF_DELAY) {
++         snprintf(req->reply, sizeof(req->reply),
++            "%s needs a turn-off delay of %d-%d seconds", name,
++            CTL_MIN_OFF_DELAY, CTL_MAX_OFF_DELAY);
++         return false;
++      }
++      req->arg = (int)v;
++   } else if (argp) {
++      snprintf(req->reply, sizeof(req->reply), "%s takes no argument", name);
++      return false;
++   }
++   return true;
++}
++
++static void ctl_handle_client(int fd)
++{
++   char line[128];
++   size_t len = 0;
++   ssize_t n;
++   CtlRequest req;
++   char out[300];
++   struct timeval tv = { 5, 0 };
++
++   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++
++   /* Read one line */
++   while (len < sizeof(line) - 1) {
++      n = read(fd, line + len, sizeof(line) - 1 - len);
++      if (n <= 0)
++         break;
++      len += n;
++      if (memchr(line, '\n', len))
++         break;
++   }
++   line[len] = '\0';
++
++   if (ctl_parse(line, &req))
++      ctl_submit(&req);
++   else
++      req.ok = false;
++
++   snprintf(out, sizeof(out), "%s %s\n", req.ok ? "OK" : "ERR", req.reply);
++   write(fd, out, strlen(out));
++}
++
++void ctl_read_config(UPSINFO *ups, const char *cfgfile)
++{
++   char path[APC_FILENAME_MAX], line[MAXSTRING];
++   const char *slash = cfgfile ? strrchr(cfgfile, '/') : NULL;
++   FILE *f;
++   int lineno = 0;
++
++   if (!slash)
++      return;
++   snprintf(path, sizeof(path), "%.*s/apcupsd-control.conf",
++      (int)(slash - cfgfile), cfgfile);
++   if (!(f = fopen(path, "r")))
++      return;
++
++   while (fgets(line, sizeof(line), f)) {
++      char *save = NULL, *key, *val;
++      lineno++;
++      key = strtok_r(line, " \t\r\n", &save);
++      if (!key || *key == '#')
++         continue;
++      val = strtok_r(NULL, " \t\r\n", &save);
++      if (val && strcasecmp(key, "CONTROLSOCKET") == 0)
++         strlcpy(ups->ctlsock, val, sizeof(ups->ctlsock));
++      else if (val && strcasecmp(key, "CONTROLGROUP") == 0)
++         strlcpy(ups->ctlgroup, val, sizeof(ups->ctlgroup));
++      else
++         log_event(ups, LOG_WARNING, "%s line %d not understood, ignored", path, lineno);
++   }
++   fclose(f);
++}
++
++void do_control(UPSINFO *ups)
++{
++   struct sockaddr_un addr;
++   gid_t gid = 0;
++   mode_t mode = 0600;
++   int sock, fd;
++
++   if (strlen(ups->ctlsock) >= sizeof(addr.sun_path)) {
++      log_event(ups, LOG_ERR, "CONTROLSOCKET path too long: %s", ups->ctlsock);
++      return;
++   }
++   if (ups->ctlgroup[0]) {
++      struct group *gr = getgrnam(ups->ctlgroup);
++      if (!gr) {
++         log_event(ups, LOG_ERR, "CONTROLGROUP %s not found; control socket disabled",
++            ups->ctlgroup);
++         return;
++      }
++      gid = gr->gr_gid;
++      mode = 0660;
++   }
++
++   sock = socket(AF_UNIX, SOCK_STREAM, 0);
++   if (sock < 0) {
++      log_event(ups, LOG_ERR, "control socket: socket: %s", strerror(errno));
++      return;
++   }
++   fcntl(sock, F_SETFD, FD_CLOEXEC);
++
++   memset(&addr, 0, sizeof(addr));
++   addr.sun_family = AF_UNIX;
++   strlcpy(addr.sun_path, ups->ctlsock, sizeof(addr.sun_path));
++   unlink(ups->ctlsock);
++
++   /* Create the socket with no access, then open it up to root:group. */
++   mode_t old = umask(0777);
++   int rc = bind(sock, (struct sockaddr *)&addr, sizeof(addr));
++   umask(old);
++   if (rc < 0 || chown(ups->ctlsock, 0, gid) < 0 || chmod(ups->ctlsock, mode) < 0 ||
++       listen(sock, 4) < 0) {
++      log_event(ups, LOG_ERR, "control socket %s: %s", ups->ctlsock, strerror(errno));
++      close(sock);
++      return;
++   }
++   log_event(ups, LOG_NOTICE, "Control socket listening on %s (%s)", ups->ctlsock,
++      ups->ctlgroup[0] ? ups->ctlgroup : "root only");
++
++   for (;;) {
++      fd = accept(sock, NULL, NULL);
++      if (fd < 0) {
++         if (errno == EINTR)
++            continue;
++         log_event(ups, LOG_ERR, "control socket: accept: %s", strerror(errno));
++         sleep(1);
++         continue;
++      }
++      fcntl(fd, F_SETFD, FD_CLOEXEC);
++      ctl_handle_client(fd);
++      close(fd);
++   }
++}
++
++#else /* HAVE_MINGW */
++
++void ctl_read_config(UPSINFO *ups, const char *cfgfile) { }
++bool ctl_pending(void) { return false; }
++void ctl_process(UPSINFO *ups) { }
++void do_control(UPSINFO *ups) { }
++
++#endif
+diff --git a/src/device.c b/src/device.c
+index ff54391a..e9d700e2 100644
+--- a/src/device.c
++++ b/src/device.c
+@@ -231,6 +231,9 @@ void do_device(UPSINFO *ups)
+ 
+    while(1)
+    {
++      /* Run a command from the control socket, if one is waiting */
++      ctl_process(ups);
++
+       /* compute appropriate wait time */
+       ups->wait_time = device_wait_time(ups);
+ 
+diff --git a/src/drivers/modbus/ModbusUsbComm.cpp b/src/drivers/modbus/ModbusUsbComm.cpp
+index 42b3c47e..1ff20420 100644
+--- a/src/drivers/modbus/ModbusUsbComm.cpp
++++ b/src/drivers/modbus/ModbusUsbComm.cpp
+@@ -242,8 +242,15 @@ bool ModbusUsbComm::WaitIdle()
+    uint64_t target = now + MS_TO_NS(MODBUS_INTERFRAME_TIMEOUT_MS);
+ 
+    uint8_t rpt[MODBUS_USB_REPORT_SIZE];
+-   while (target <= exittime)
++   // Bound the wait by exittime, and check target before computing the read
++   // timeout: target and now are unsigned, so target-now must not be taken
++   // once now has passed target.
++   while (now < exittime)
+    {
++      // No MODBUS report since we started waiting: the line is idle
++      if (now >= target)
++         return true;
++
+       int rc = _hidups.InterruptRead(USB_ENDPOINT_IN|1, rpt, 
+          MODBUS_USB_REPORT_SIZE, NS_TO_MS(target-now));
+ 
+@@ -280,5 +287,6 @@ bool ModbusUsbComm::WaitIdle()
+       }
+    }
+ 
++   Dmsg(0, "%s: line not idle within %u ms\n", __func__, MODBUS_IDLE_WAIT_TIMEOUT_MS);
+    return false;
+ }
+diff --git a/src/drivers/modbus/modbus.cpp b/src/drivers/modbus/modbus.cpp
+index 39535643..2a2db3f2 100644
+--- a/src/drivers/modbus/modbus.cpp
++++ b/src/drivers/modbus/modbus.cpp
+@@ -133,6 +133,10 @@ bool ModbusUpsDriver::check_state()
+          return false;
+       }
+ 
++      // Leave early so the device loop can run a control socket command
++      if (ctl_pending())
++         return false;
++
+       // Try to recover from commlost by reopening port
+       ret = !_ups->is_commlost() || _comm->Open(_ups->device);
+       if (ret)
+@@ -623,6 +627,9 @@ bool ModbusUpsDriver::entry_point(int command, void *data)
+       }
+       break;
+ 
++   case DEVICE_CMD_CONTROL:
++      return control((CtlRequest *)data);
++
+    case DEVICE_CMD_GET_SELFTEST_MSG:
+    default:
+       return false;
+@@ -631,6 +638,280 @@ bool ModbusUpsDriver::entry_point(int command, void *data)
+    return true;
+ }
+ 
++/*
++ * Control socket commands
++ *
++ * Register values and outlet command encodings follow APC application note
++ * AN176. The outlet commands match those PowerChute sends over USB (see the
++ * NUT apc_modbus driver, nut#3587): both delay bits are set, and the target
++ * is every outlet group the UPS reports in SOG_RELAY_CONFIG.
++ */
++
++static const struct {
++   uint32_t present;                         // SOG_RELAY_CONFIG bit
++   uint32_t target;                          // OUTLET_CMD target bit
++   const APCModbusMapping::RegInfo *delay;   // turn-off delay setting (s)
++   const APCModbusMapping::RegInfo *countdown; // turn-off countdown (s, -1 idle)
++   const char *name;
++} outlet_groups[] = {
++   { SRC_MOG_PRESENT,  OC_TARGET_UOG,  &REG_MOG_TURN_OFF_COUNT_SETTING,
++     &REG_MOG_TURN_OFF_COUNTDOWN,  "main" },
++   { SRC_SOG0_PRESENT, OC_TARGET_SOG0, &REG_SOG0_TURN_OFF_COUNT_SETTING,
++     &REG_SOG0_TURN_OFF_COUNTDOWN, "group 1" },
++   { SRC_SOG1_PRESENT, OC_TARGET_SOG1, &REG_SOG1_TURN_OFF_COUNT_SETTING,
++     &REG_SOG1_TURN_OFF_COUNTDOWN, "group 2" },
++   { SRC_SOG2_PRESENT, OC_TARGET_SOG2, &REG_SOG2_TURN_OFF_COUNT_SETTING,
++     &REG_SOG2_TURN_OFF_COUNTDOWN, "group 3" },
++};
++#define NUM_OUTLET_GROUPS (sizeof(outlet_groups) / sizeof(outlet_groups[0]))
++
++// Sign-extend a DT_INT value read with read_int_from_ups()
++static int64_t sign_extend(uint64_t v, const APCModbusMapping::RegInfo &reg)
++{
++   unsigned int bits = reg.nregs * 16;
++   if (bits < 64 && (v & (1ULL << (bits - 1))))
++      v |= ~0ULL << bits;
++   return (int64_t)v;
++}
++
++#define CTL_REPLY(...) snprintf(req->reply, sizeof(req->reply), __VA_ARGS__)
++
++bool ModbusUpsDriver::control(CtlRequest *req)
++{
++   static const struct {
++      const char *cmd;
++      const APCModbusMapping::RegInfo *reg;
++      uint32_t value;
++      const char *done;
++   } simple[] = {
++      { "selftest",        &REG_BATTERY_TEST_CMD,   BTC_START_TEST,
++        "battery self-test started (the UPS runs on battery for a few seconds)" },
++      { "calibrate-start", &REG_CALIBRATION_CMD,    CC_START_CALIBRATION,
++        "runtime calibration started (the UPS runs on battery until it is low)" },
++      { "calibrate-stop",  &REG_CALIBRATION_CMD,    CC_ABORT_CALIBRATION,
++        "runtime calibration stop sent" },
++      { "beeper-test",     &REG_USER_INTERFACE_CMD, UIC_SHORT_TEST,
++        "display and beeper test started" },
++      { "mute",            &REG_USER_INTERFACE_CMD, UIC_MUTE_ALARMS,
++        "active alarms muted" },
++      { "unmute",          &REG_USER_INTERFACE_CMD, UIC_UNMUTE_ALARMS,
++        "alarm mute cancelled" },
++   };
++
++   req->ok = false;
++   if (!_comm || _ups->is_commlost()) {
++      CTL_REPLY("no connection to the UPS");
++      return true;
++   }
++
++   for (unsigned int i = 0; i < sizeof(simple) / sizeof(simple[0]); i++) {
++      if (strcmp(req->cmd, simple[i].cmd) == 0) {
++         if (!write_int_to_ups(*simple[i].reg, simple[i].value)) {
++            CTL_REPLY("the UPS did not accept the command");
++            return true;
++         }
++         req->ok = true;
++         CTL_REPLY("%s", simple[i].done);
++         return true;
++      }
++   }
++
++   if (strcmp(req->cmd, "status") == 0)
++      return control_status(req);
++   if (strcmp(req->cmd, "cancel-shutdown") == 0)
++      return control_cancel(req);
++   if (strcmp(req->cmd, "restart") == 0)
++      return control_schedule(req, true);
++   if (strcmp(req->cmd, "poweroff") == 0)
++      return control_schedule(req, false);
++   if (strcmp(req->cmd, "outlet-test") == 0)
++      return control_schedule(req, false, true);
++
++   CTL_REPLY("command not supported by the MODBUS driver");
++   return true;
++}
++
++// Outlet groups this UPS has, as SOG_RELAY_CONFIG bits
++bool ModbusUpsDriver::outlet_targets(uint32_t *present, CtlRequest *req)
++{
++   uint64_t cfg;
++   if (!read_int_from_ups(REG_SOG_RELAY_CONFIG, &cfg)) {
++      CTL_REPLY("could not read the UPS outlet group configuration");
++      return false;
++   }
++   *present = 0;
++   for (unsigned int i = 0; i < NUM_OUTLET_GROUPS; i++)
++      if (cfg & outlet_groups[i].present)
++         *present |= outlet_groups[i].present;
++   if (!*present) {
++      CTL_REPLY("the UPS reports no outlet groups");
++      return false;
++   }
++   return true;
++}
++
++bool ModbusUpsDriver::outlet_countdowns(uint32_t present, int64_t *cd, CtlRequest *req)
++{
++   for (unsigned int i = 0; i < NUM_OUTLET_GROUPS; i++) {
++      cd[i] = -1;
++      if (!(present & outlet_groups[i].present))
++         continue;
++      uint64_t v;
++      if (!read_int_from_ups(*outlet_groups[i].countdown, &v)) {
++         CTL_REPLY("could not read the %s outlet group countdown", outlet_groups[i].name);
++         return false;
++      }
++      cd[i] = sign_extend(v, *outlet_groups[i].countdown);
++   }
++   return true;
++}
++
++bool ModbusUpsDriver::control_status(CtlRequest *req)
++{
++   uint32_t present;
++   int64_t cd[NUM_OUTLET_GROUPS];
++   if (!outlet_targets(&present, req) || !outlet_countdowns(present, cd, req))
++      return true;
++
++   size_t len = 0;
++   for (unsigned int i = 0; i < NUM_OUTLET_GROUPS && len < sizeof(req->reply); i++) {
++      if (!(present & outlet_groups[i].present))
++         continue;
++      uint64_t d;
++      long delay = read_int_from_ups(*outlet_groups[i].delay, &d) ?
++         (long)sign_extend(d, *outlet_groups[i].delay) : -999;
++      len += snprintf(req->reply + len, sizeof(req->reply) - len,
++         "%s%s: turn-off delay %ld s, countdown %s", len ? "; " : "",
++         outlet_groups[i].name, delay,
++         cd[i] < 0 ? "idle" : "running");
++      if (cd[i] >= 0 && len < sizeof(req->reply))
++         len += snprintf(req->reply + len, sizeof(req->reply) - len,
++            " (%lld s)", (long long)cd[i]);
++   }
++   req->ok = true;
++   return true;
++}
++
++bool ModbusUpsDriver::control_cancel(CtlRequest *req)
++{
++   uint32_t present, targets = 0;
++   if (!outlet_targets(&present, req))
++      return true;
++   for (unsigned int i = 0; i < NUM_OUTLET_GROUPS; i++)
++      if (present & outlet_groups[i].present)
++         targets |= outlet_groups[i].target;
++
++   if (!write_int_to_ups(REG_OUTLET_CMD, OC_CANCEL | targets | OC_SRC_USB)) {
++      CTL_REPLY("the UPS did not accept the cancel command");
++      return true;
++   }
++
++   int64_t cd[NUM_OUTLET_GROUPS];
++   for (int tries = 0; tries < 4; tries++) {
++      if (tries)
++         sleep(1);
++      if (!outlet_countdowns(present, cd, req))
++         return true;
++      bool idle = true;
++      for (unsigned int i = 0; i < NUM_OUTLET_GROUPS; i++)
++         if (cd[i] >= 0)
++            idle = false;
++      if (idle) {
++         req->ok = true;
++         CTL_REPLY("pending UPS shutdown cancelled; no turn-off countdown is running");
++         return true;
++      }
++   }
++   CTL_REPLY("cancel sent, but a turn-off countdown is still running");
++   return true;
++}
++
++/*
++ * Arrange for the UPS output to turn off req->arg seconds from now, then
++ * (restart) come back on after the UPS's reboot duration, or (poweroff) stay
++ * off until switched on at the UPS. The host is only shut down once the UPS
++ * confirms its countdown is running; otherwise the command is cancelled.
++ *
++ * dry_run ("outlet-test"): do every UPS step, then cancel the countdown and
++ * confirm it stopped, without shutting the host down.
++ */
++bool ModbusUpsDriver::control_schedule(CtlRequest *req, bool restart, bool dry_run)
++{
++   uint32_t present, targets = 0;
++   int delay = req->arg;
++
++   if (!outlet_targets(&present, req))
++      return true;
++
++   // 1. Set and verify the turn-off delay of every outlet group
++   for (unsigned int i = 0; i < NUM_OUTLET_GROUPS; i++) {
++      if (!(present & outlet_groups[i].present))
++         continue;
++      targets |= outlet_groups[i].target;
++      uint64_t v;
++      if (!write_int_to_ups(*outlet_groups[i].delay, (uint64_t)delay) ||
++          !read_int_from_ups(*outlet_groups[i].delay, &v) ||
++          sign_extend(v, *outlet_groups[i].delay) != delay) {
++         CTL_REPLY("could not set the %s outlet group turn-off delay to %d s; "
++            "nothing was shut down", outlet_groups[i].name, delay);
++         return true;
++      }
++   }
++
++   // 2. Send the outlet command
++   uint32_t cmd = targets | OC_SRC_USB | OC_USE_OFF_DELAY | OC_USE_ON_DELAY |
++      (restart ? OC_OUTPUT_REBOOT : OC_OUTPUT_OFF);
++   if (!write_int_to_ups(REG_OUTLET_CMD, cmd)) {
++      CTL_REPLY("the UPS did not accept the outlet command; nothing was shut down");
++      return true;
++   }
++
++   // 3. Confirm every group's turn-off countdown is running
++   int64_t cd[NUM_OUTLET_GROUPS];
++   for (int tries = 0; tries < 4; tries++) {
++      if (tries)
++         sleep(1);
++      if (!outlet_countdowns(present, cd, req))
++         break;
++      bool running = true;
++      int64_t longest = 0;
++      for (unsigned int i = 0; i < NUM_OUTLET_GROUPS; i++) {
++         if (!(present & outlet_groups[i].present))
++            continue;
++         if (cd[i] <= 0 || cd[i] > delay)
++            running = false;
++         else if (cd[i] > longest)
++            longest = cd[i];
++      }
++      if (running && dry_run) {
++         CtlRequest cancel = *req;
++         control_cancel(&cancel);
++         req->ok = cancel.ok;
++         CTL_REPLY(cancel.ok ?
++            "test passed: the UPS started a %lld s turn-off countdown and cancelled it" :
++            "the UPS started a %lld s turn-off countdown but did NOT cancel it; "
++            "send cancel-shutdown now or cancel it at the UPS",
++            (long long)longest);
++         return true;
++      }
++      if (running) {
++         req->ok = true;
++         req->halt_host = true;
++         CTL_REPLY("UPS output turns off in %lld s and %s; shutting down this computer now",
++            (long long)longest,
++            restart ? "comes back on after the UPS's reboot delay"
++                    : "stays off until switched on at the UPS");
++         return true;
++      }
++   }
++
++   // Not confirmed: cancel rather than leave an unknown countdown behind
++   write_int_to_ups(REG_OUTLET_CMD, OC_CANCEL | targets | OC_SRC_USB);
++   CTL_REPLY("the UPS did not start its turn-off countdown; cancel sent and "
++      "this computer was not shut down");
++   return true;
++}
++
+ bool ModbusUpsDriver::write_string_to_ups(const APCModbusMapping::RegInfo &reg, const char *str)
+ {
+    if (reg.type != DT_STRING)
+diff --git a/src/drivers/modbus/modbus.h b/src/drivers/modbus/modbus.h
+index f56770e3..5744150e 100644
+--- a/src/drivers/modbus/modbus.h
++++ b/src/drivers/modbus/modbus.h
+@@ -71,8 +71,17 @@ public:
+    bool read_int_from_ups(const APCModbusMapping::RegInfo &reg, uint64_t *val);
+    bool read_dbl_from_ups(const APCModbusMapping::RegInfo &reg, double *val);
+ 
++   // Control socket commands (ctlsock.c), run on the device thread
++   bool control(CtlRequest *req);
++
+ private:
+ 
++   bool outlet_targets(uint32_t *present, CtlRequest *req);
++   bool outlet_countdowns(uint32_t present, int64_t *cd, CtlRequest *req);
++   bool control_status(CtlRequest *req);
++   bool control_cancel(CtlRequest *req);
++   bool control_schedule(CtlRequest *req, bool restart, bool dry_run = false);
++
+    struct CiInfo
+    {
+       int ci;
+diff --git a/src/lib/apcconfig.c b/src/lib/apcconfig.c
+index cc1611f9..02313f41 100644
+--- a/src/lib/apcconfig.c
++++ b/src/lib/apcconfig.c
+@@ -150,6 +150,10 @@ static const PAIRS table[] = {
+    {"NISIP",     match_str,   WHERE(nisip),      SIZE(nisip)},
+    {"NISPORT",   match_int,   WHERE(statusport), 0},
+ 
++   /* Local control socket (ctlsock.c) */
++   {"CONTROLSOCKET", match_str, WHERE(ctlsock),  SIZE(ctlsock)},
++   {"CONTROLGROUP",  match_str, WHERE(ctlgroup), SIZE(ctlgroup)},
++
+    /* Configuration parameters for event logging */
+    {"EVENTSFILE",    match_str, WHERE(eventfile),    SIZE(eventfile)},
+    {"EVENTSFILEMAX", match_int, WHERE(eventfilemax), 0},
+@@ -533,6 +537,8 @@ void init_ups_struct(UPSINFO *ups)
+    strlcpy(ups->beepstate, "-1", sizeof(ups->beepstate));      /* no value */
+ 
+    ups->nisip[0] = 0;              /* no nis IP file as default */
++   ups->ctlsock[0] = 0;            /* control socket off by default */
++   ups->ctlgroup[0] = 0;           /* root only */
+ 
+    ups->lockfile = -1;
+ 
