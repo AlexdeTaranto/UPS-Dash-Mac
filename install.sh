@@ -67,7 +67,7 @@ render_user_files() {
   "$PYTHON" -I "$KIT/lib/apply-settings.py" "$KIT/apcupsd/settings.conf" "$conf"
   # Keep the choices made on the panel's shutdown settings page
   local ctl="$ROOT$ETC/apcupsd/apcupsd-control.conf" saved=""
-  if [ -e "$ctl" ]; then saved="$(grep -E '^(SHUTDOWN|BATTERYLEVEL|MINUTES|TIMEOUT|OUTLETSOFF) ' "$ctl" || true)"; fi
+  if [ -e "$ctl" ]; then saved="$(grep -E '^(SHUTDOWN|BATTERYLEVEL|MINUTES|TIMEOUT|OUTLETSOFF|FVUNLOCK) ' "$ctl" || true)"; fi
   render apcupsd/apcupsd-control.conf "$ETC/apcupsd/apcupsd-control.conf"
   if [ -n "$saved" ]; then printf '%s\n' "$saved" >> "$ctl"; fi
 
@@ -91,8 +91,8 @@ render_user_files() {
 if [ -n "$STAGE" ]; then
   PYTHON=python3
   render_user_files
-  render apcupsd/apcupsd-modbusfix-start  /usr/local/sbin/apcupsd-modbusfix-start 755
-  render launchd/org.apcupsd.apcupsd.plist /Library/LaunchDaemons/org.apcupsd.apcupsd.plist
+  echo "Not staged: the root parts. Preview those with"
+  echo "  UPS_STAGE=DIR bash apcupsd/install-root.sh PREFIX PATCHED_APCUPSD"
   say "Staged into $ROOT"
   exit 0
 fi
@@ -136,23 +136,9 @@ clang -O2 -Wall -o "$ETC/ups-macos-bridge/ups-macos-bridge" "$ETC/ups-macos-brid
 # ---- root parts (one sudo prompt) -------------------------------------------
 say "Installing the apcupsd daemon (needs your password)"
 sudo -v
-TMPD="$(mktemp -d)"
-sed -e "s#@PREFIX@#$PREFIX#g" "$KIT/apcupsd/apcupsd-modbusfix-start" > "$TMPD/start"
-sed -e "s#@PREFIX@#$PREFIX#g" "$KIT/launchd/org.apcupsd.apcupsd.plist" > "$TMPD/plist"
-DAEMON=/Library/LaunchDaemons/org.apcupsd.apcupsd.plist
-sudo launchctl bootout system/org.apcupsd.apcupsd 2>/dev/null || true
-for f in /usr/local/sbin/apcupsd-modbusfix /usr/local/sbin/apcupsd-modbusfix-start "$DAEMON"; do
-  if [ -e "$f" ] && [ ! -e "$f.pre-kit" ]; then sudo cp -p "$f" "$f.pre-kit"; fi
-done
-sudo mkdir -p /usr/local/sbin
-if [ -n "$BUILD" ]; then
-  sudo install -o root -g wheel -m 755 "$SRC/src/apcupsd" /usr/local/sbin/apcupsd-modbusfix
-  rm -rf "$BUILD"
-fi
-sudo install -o root -g wheel -m 755 "$TMPD/start" /usr/local/sbin/apcupsd-modbusfix-start
-sudo install -o root -g wheel -m 644 "$TMPD/plist" "$DAEMON"
-rm -rf "$TMPD"
-sudo launchctl bootstrap system "$DAEMON"
+if [ -n "$BUILD" ]; then DAEMON_BIN="$SRC/src/apcupsd"; else DAEMON_BIN=/usr/local/sbin/apcupsd-modbusfix; fi
+sudo bash "$KIT/apcupsd/install-root.sh" "$PREFIX" "$DAEMON_BIN" || warn "apcupsd needs attention, see above"
+[ -z "$BUILD" ] || rm -rf "$BUILD"
 # Start the Mac again by itself when mains power comes back after a shutdown.
 sudo pmset -a autorestart 1
 

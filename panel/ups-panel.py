@@ -142,7 +142,9 @@ def apcupsd_settings():
         secs = lim("timeout")
         return {"switchable": True, "enabled": v["shutdown"] == "on", "battery": lim("battery"),
                 "minutes": lim("minutes"), "after": secs and max(1, round(secs / 60)),
-                "outlets_off": v["outletsoff"] == "on" if "outletsoff" in v else None}
+                "outlets_off": v["outletsoff"] == "on" if "outletsoff" in v else None,
+                "fv_unlock": v["fvunlock"] == "on" if "fvunlock" in v else None,
+                "fv_key": v.get("fvkey") == "yes"}
     f = apcaccess_fields()
     def num(k):
         try:
@@ -152,7 +154,8 @@ def apcupsd_settings():
         return n if n > 0 else None
     secs = num("MAXTIME")
     return {"switchable": False, "enabled": True, "battery": num("MBATTCHG"),
-            "minutes": num("MINTIMEL"), "after": secs and max(1, round(secs / 60)), "outlets_off": None, "error": msg}
+            "minutes": num("MINTIMEL"), "after": secs and max(1, round(secs / 60)), "outlets_off": None,
+            "fv_unlock": None, "fv_key": False, "error": msg}
 
 
 def pmset(*args):
@@ -258,6 +261,16 @@ def save_shutdown(form):
     outlets_off = form.get("outlets_off") == "1"
     if outlets_off and apc["outlets_off"] is None:
         return False, "The running apcupsd can't turn the outlets off after a shutdown. Nothing was changed."
+    fv_unlock = form.get("fv_unlock") == "1"
+    if fv_unlock:
+        if apc["fv_unlock"] is None:
+            return False, "The running apcupsd can't skip the FileVault password. Nothing was changed."
+        if not apc["fv_key"]:
+            return False, ("No FileVault key is stored yet. Run “sudo /usr/local/sbin/ups-fv-unlock setup” in Terminal "
+                           "first. Nothing was changed.")
+        if owner != "apcupsd":
+            return False, ("Skipping the FileVault password works only when apcupsd shuts the Mac down. "
+                           "Choose apcupsd, or untick it. Nothing was changed.")
     if not mac["known"] or any(mac[k] != mac_new[k] for k in LIMITS):
         ok, msg = control("macos-limits " + " ".join(
             str(mac_new[k] or "off") for k in ("battery", "after", "minutes")))
@@ -267,6 +280,7 @@ def save_shutdown(form):
     try:
         old = write_control_conf({
             **({} if apc["outlets_off"] is None else {"OUTLETSOFF": "on" if outlets_off else "off"}),
+            **({} if apc["fv_unlock"] is None else {"FVUNLOCK": "on" if fv_unlock else "off"}),
             "SHUTDOWN": "on" if owner == "apcupsd" else "off",
             "BATTERYLEVEL": apc_new["battery"] or "off",
             "MINUTES": apc_new["minutes"] or "off",
@@ -275,14 +289,16 @@ def save_shutdown(form):
         return False, f"Could not write apcupsd-control.conf ({e}). apcupsd's settings were not changed."
     ok, msg = control("reload-settings")
     now = apcupsd_settings()
-    if not ok or now["enabled"] != (owner == "apcupsd") or bool(now["outlets_off"]) != outlets_off or any(now[k] != apc_new[k] for k in LIMITS):
+    if not ok or now["enabled"] != (owner == "apcupsd") or bool(now["outlets_off"]) != outlets_off \
+            or bool(now["fv_unlock"]) != fv_unlock or any(now[k] != apc_new[k] for k in LIMITS):
         replace_file(CONTROL_CONF, old)
         control("reload-settings")
         return False, f"apcupsd did not take the new settings ({msg}). Its previous ones were put back."
     return True, (f"{'apcupsd' if owner == 'apcupsd' else 'macOS'} now shuts the Mac down on battery. "
                   + ("The UPS then turns its outlets off until mains returns, so the Mac starts again. "
                      if outlets_off else "The Mac stays off afterwards until you press its power button, "
-                     "unless the UPS battery runs out. ") +
+                     "unless the UPS battery runs out. ")
+                  + ("That start skips the FileVault password. " if fv_unlock else "") +
                   "The settings are in use already and stay after a restart.")
 
 
@@ -533,6 +549,23 @@ def limit_card(who, title, note, vals):
             f'<table class="limits">{rows}</table></div>')
 
 
+def fv_option(apc):
+    if apc["fv_unlock"] is None:
+        why = "Not available: the running apcupsd doesn't support it yet."
+    elif not apc["fv_key"]:
+        why = "Not set up. To store a key, run in Terminal: sudo /usr/local/sbin/ups-fv-unlock setup"
+    else:
+        why = ""
+    # A ticked box must stay usable, so it can be unticked after the key is removed
+    off = apc["fv_unlock"] is None or (why and not apc["fv_unlock"])
+    return (f'<label><input type="checkbox" name="fv_unlock" value="1"{" checked" if apc["fv_unlock"] else ""}'
+            f'{" disabled" if off else ""}><span>Skip the FileVault password for that start<br>'
+            + (f'<span class="result-err">{html.escape(why)}</span><br>' if why else "")
+            + '<span class="muted">macOS then starts as far as the login window, once, and apcupsd protects the '
+              "Mac again. Works only when apcupsd shuts the Mac down. Until that start, anyone who has the Mac "
+              "can get to the login window without the FileVault password.</span></span></label>")
+
+
 def shutdown_page(handler):
     apc, mac = apcupsd_settings(), macos_settings()
     warn = ""
@@ -566,7 +599,8 @@ def shutdown_page(handler):
           f'<span class="muted">The outlets go off about {OFF_DELAY // 60} minutes after the Mac shuts down, and back '
           "on with mains power, which starts the Mac. Everything on the UPS loses power, monitors and network "
           "switch too, even if mains returns within those minutes. Applies only when a limit below shuts the Mac "
-          "down, not when you shut it down yourself.</span></span></label></div>"
+          "down, not when you shut it down yourself.</span></span></label>"
+        + fv_option(apc) + "</div>"
         + limit_card("mac", "macOS limits", "The same settings as System Settings &rsaquo; Energy &rsaquo; "
                      "UPS Options. Empty = off.", mac)
         + limit_card("apc", "apcupsd limits", "Used only while apcupsd is chosen above. It then also shuts "

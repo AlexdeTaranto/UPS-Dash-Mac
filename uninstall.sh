@@ -26,6 +26,8 @@ sudo launchctl bootout system/org.apcupsd.apcupsd 2>/dev/null
 restore /Library/LaunchDaemons/org.apcupsd.apcupsd.plist sudo
 restore /usr/local/sbin/apcupsd-modbusfix-start sudo
 restore /usr/local/sbin/apcupsd-modbusfix sudo
+# Also deletes a stored FileVault key
+sudo rm -rf /usr/local/etc/ups-dash /usr/local/libexec/ups-dash /usr/local/sbin/ups-fv-unlock /var/db/ups-dash
 [ -e /Library/LaunchDaemons/org.apcupsd.apcupsd.plist ] && sudo launchctl bootstrap system /Library/LaunchDaemons/org.apcupsd.apcupsd.plist 2>/dev/null
 
 echo "==> Restoring configuration"

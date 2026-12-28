@@ -1,0 +1,62 @@
+#!/bin/sh
+# Lets the Mac start once without the FileVault password, for apcupsd to use
+# just before a power-cut shutdown (FVUNLOCK on in apcupsd-control.conf).
+#
+#   sudo /usr/local/sbin/ups-fv-unlock setup    store the recovery key (or a user's password)
+#   sudo /usr/local/sbin/ups-fv-unlock arm      skip the password at the next start, once
+#   sudo /usr/local/sbin/ups-fv-unlock status   is a key stored?
+#   sudo /usr/local/sbin/ups-fv-unlock remove   delete the stored key
+#
+# The key is kept in a file only root can read, on the encrypted disk and left
+# out of Time Machine. Anything running as root can read it.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
+DIR=/var/db/ups-dash; KEY=$DIR/fv.plist
+umask 077
+die() { echo "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run with sudo"
+esc() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
+case "$1" in
+setup)
+  [ -t 0 ] || die "run this in a Terminal window: it has to ask for the key"
+  [ "$(fdesetup isactive)" = true ] || die "FileVault is off: nothing to unlock"
+  echo "Enter the FileVault recovery key (XXXX-XXXX-XXXX-XXXX-XXXX-XXXX)."
+  echo "Without one, enter a FileVault user's password instead. The recovery key is"
+  echo "the better choice: it cannot be used to log in or for sudo."
+  trap 'stty echo' EXIT; trap 'exit 1' INT TERM
+  stty -echo; printf 'Recovery key or password: '; IFS= read -r secret; stty echo; echo
+  [ -n "$secret" ] || die "nothing entered"
+  user=""
+  if printf '%s' "$secret" | grep -Eqi '^[A-Z0-9]{4}(-[A-Z0-9]{4}){5}$'; then
+    secret=$(printf '%s' "$secret" | tr '[:lower:]' '[:upper:]')
+  else
+    printf 'That is not a recovery key, so it is used as a password. User name [%s]: ' "$SUDO_USER"
+    IFS= read -r user; user=${user:-$SUDO_USER}
+  fi
+  mkdir -p "$DIR" && chown root:wheel "$DIR" && chmod 700 "$DIR" || die "cannot create $DIR"
+  # Leave it out of backups before anything secret is in there
+  tmutil addexclusion "$DIR" >/dev/null 2>&1
+  tmutil isexcluded "$DIR" 2>/dev/null | grep -q Excluded || die "could not exclude $DIR from Time Machine; nothing stored"
+  tmp=$KEY.new; rm -f "$tmp"
+  { echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<plist version="1.0"><dict>'
+    [ -z "$user" ] || printf '<key>Username</key><string>%s</string>\n' "$(esc "$user")"
+    printf '<key>Password</key><string>%s</string>\n' "$(esc "$secret")"
+    echo '</dict></plist>'; } > "$tmp" || die "cannot write $tmp"
+  if [ -z "$user" ] && [ "$(fdesetup validaterecovery -inputplist < "$tmp" 2>/dev/null)" != true ]; then
+    rm -f "$tmp"; die "macOS says this is not the recovery key of this Mac; nothing stored"
+  fi
+  mv -f "$tmp" "$KEY"; echo "Stored. Check that macOS accepts it with: sudo /usr/local/sbin/ups-fv-unlock arm" ;;
+arm)
+  [ -r "$KEY" ] || die "no key stored: run  sudo /usr/local/sbin/ups-fv-unlock setup"
+  if fdesetup authrestart -inputplist -delayminutes -1 < "$KEY"; then
+    echo "The next start skips the FileVault password, once."
+  else
+    die "macOS did not accept the stored key"
+  fi ;;
+status)
+  if [ -r "$KEY" ]; then echo "a key is stored"; else echo "no key stored"; exit 1; fi ;;
+remove)
+  rm -f "$KEY" "$KEY.new"; echo "Removed the stored key." ;;
+*) die "usage: sudo /usr/local/sbin/ups-fv-unlock setup|arm|status|remove" ;;
+esac

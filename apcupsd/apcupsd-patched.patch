@@ -12,10 +12,10 @@ index fd347f8c..d1b3f755 100644
  
 diff --git a/include/ctlsock.h b/include/ctlsock.h
 new file mode 100644
-index 00000000..9047820d
+index 00000000..68f3de26
 --- /dev/null
 +++ b/include/ctlsock.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,85 @@
 +/*
 + * ctlsock.h
 + *
@@ -62,7 +62,7 @@ index 00000000..9047820d
 +
 +/*
 + * Read CONTROLSOCKET / CONTROLGROUP and the shutdown settings (SHUTDOWN,
-+ * BATTERYLEVEL, MINUTES, TIMEOUT, OUTLETSOFF, which override apcupsd.conf) from
++ * BATTERYLEVEL, MINUTES, TIMEOUT, OUTLETSOFF, FVUNLOCK, which override apcupsd.conf) from
 + * apcupsd-control.conf next to the main config file, if present. The shutdown
 + * settings are read again on the "reload-settings" command. Keeping them out of apcupsd.conf lets stock
 + * tools that parse it (apcaccess, apctest) keep working.
@@ -89,6 +89,14 @@ index 00000000..9047820d
 + */
 +void ctl_outlets_off_on_exit(UPSINFO *ups);
 +
++/*
++ * FVUNLOCK on: helper that has macOS skip the FileVault password at the next
++ * start, and the root-only file holding the key it needs. See ups-fv-unlock.
++ */
++#define FV_HELPER  "/usr/local/sbin/ups-fv-unlock"
++#define FV_KEYFILE "/var/db/ups-dash/fv.plist"
++#define FV_TIMEOUT 15              /* seconds; the shutdown never waits longer */
++
 +/* Shut this computer down the same way a power failure does (action.c) */
 +void control_shutdown(UPSINFO *ups, const char *why);
 +
@@ -106,10 +114,10 @@ index e67bf29e..b7a10628 100644
  /* Support routines. */
  UpsDriver *attach_driver(UPSINFO *ups);
 diff --git a/include/struct.h b/include/struct.h
-index ba80ea72..39235e34 100644
+index ba80ea72..d3f4b6cd 100644
 --- a/include/struct.h
 +++ b/include/struct.h
-@@ -332,6 +332,11 @@ class UPSINFO {
+@@ -332,6 +332,12 @@ class UPSINFO {
     int percent;                    /* shutdown when batt % less than this */
     int runtime;                    /* shutdown when runtime less than this */
     char nisip[64];                 /* IP for NIS */
@@ -117,6 +125,7 @@ index ba80ea72..39235e34 100644
 +   char ctlgroup[64];              /* group allowed to use control socket */
 +   int noshutdown;                 /* on battery: leave host shutdown to the OS */
 +   int outletsoff;                 /* after a power-cut shutdown, UPS output off */
++   int fvunlock;                   /* skip FileVault once after a UPS shutdown */
 +   time_t limit_time;              /* when a shutdown limit was last seen reached */
     int statusport;                 /* NIS port */
     int netstats;                   /* turn on/off network status */
@@ -165,10 +174,20 @@ index 0de6d468..bb708d2e 100644
  apcaccess_srcs  := apcaccess.c
  apctest_srcs    := apctest.c
 diff --git a/src/action.c b/src/action.c
-index f5d32472..f9362b9c 100644
+index f5d32472..c189ae9c 100644
 --- a/src/action.c
 +++ b/src/action.c
-@@ -104,6 +104,8 @@ void generate_event(UPSINFO *ups, int event)
+@@ -25,6 +25,9 @@
+  */
+ 
+ #include "apc.h"
++#ifdef __APPLE__
++#include <spawn.h>
++#endif
+ 
+ extern int kill_on_powerfail;
+ static void do_shutdown(UPSINFO *ups, int cmdtype);
+@@ -104,6 +107,8 @@ void generate_event(UPSINFO *ups, int event)
     case CMDRUNLIMIT:
     case CMDLOADLIMIT:
     case CMDEMERGENCY:
@@ -177,7 +196,71 @@ index f5d32472..f9362b9c 100644
     case CMDREMOTEDOWN:
        log_event(ups, event_msg[CMDDOSHUTDOWN].level,
           event_msg[CMDDOSHUTDOWN].msg);
-@@ -236,6 +238,59 @@ static void do_shutdown(UPSINFO *ups, int cmdtype)
+@@ -198,6 +203,51 @@ static void prohibit_logins(UPSINFO *ups)
+    log_event(ups, LOG_ALERT, "User logins prohibited");
+ }
+ 
++/*
++ * Have macOS skip the FileVault password at the next start (once), so that the
++ * computer can start unattended when mains returns. Whatever happens here, the
++ * shutdown goes ahead, at most FV_TIMEOUT seconds later.
++ */
++static void fv_unlock_once(UPSINFO *ups)
++{
++#ifdef __APPLE__
++   char *argv[] = { (char *)FV_HELPER, (char *)"arm", NULL };
++   char *env[] = { (char *)"PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
++   posix_spawnattr_t attr;
++   sigset_t none;
++   pid_t pid;
++   int status = 0, rc;
++
++   /* Our threads block SIGTERM; the helper must not inherit that */
++   sigemptyset(&none);
++   posix_spawnattr_init(&attr);
++   posix_spawnattr_setsigmask(&attr, &none);
++   posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
++   rc = posix_spawn(&pid, FV_HELPER, NULL, &attr, argv, env);
++   posix_spawnattr_destroy(&attr);
++   if (rc != 0) {
++      log_event(ups, LOG_WARNING, "FileVault: cannot run %s: %s", FV_HELPER, strerror(rc));
++      return;
++   }
++   for (int i = 0; i < FV_TIMEOUT * 10; i++) {
++      pid_t p = waitpid(pid, &status, WNOHANG);
++      if (p == pid) {
++         bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
++         log_event(ups, ok ? LOG_NOTICE : LOG_WARNING, ok ?
++            "FileVault: password skipped at the next start" :
++            "FileVault: one-time unlock failed; the next start asks for the password");
++         return;
++      }
++      if (p < 0 && errno != EINTR)
++         return;
++      usleep(100000);
++   }
++   kill(pid, SIGKILL);
++   waitpid(pid, &status, 0);
++   log_event(ups, LOG_WARNING, "FileVault: one-time unlock timed out");
++#endif
++}
++
+ static void do_shutdown(UPSINFO *ups, int cmdtype)
+ {
+    if (ups->is_shutdown())
+@@ -222,6 +272,11 @@ static void do_shutdown(UPSINFO *ups, int cmdtype)
+          initiate_hibernate(ups);
+    }
+ 
++   /* Only when a limit was reached, not for restart/poweroff requests */
++   if (ups->fvunlock && ups->limit_time &&
++       ups->ShutDown - ups->limit_time <= CTL_LIMIT_FRESH)
++      fv_unlock_once(ups);
++
+    /* Now execute the shutdown command */
+    execute_command(ups, ups_event[cmdtype]);
+ 
+@@ -236,6 +291,59 @@ static void do_shutdown(UPSINFO *ups, int cmdtype)
        powerfail(2);
  }
  
@@ -237,7 +320,7 @@ index f5d32472..f9362b9c 100644
  /* These are the different "states" that the UPS can be in. */
  enum a_state {
     st_PowerFailure,
-@@ -490,6 +545,16 @@ void do_action(UPSINFO *ups)
+@@ -490,6 +598,16 @@ void do_action(UPSINFO *ups)
              ups->ShutDown = now;   /* wait a bit before doing again */
              ups->set_shutdown();
           }
@@ -292,10 +375,10 @@ index 6f7f4f62..9022487e 100644
  
 diff --git a/src/ctlsock.c b/src/ctlsock.c
 new file mode 100644
-index 00000000..f9763ac6
+index 00000000..a47b61f1
 --- /dev/null
 +++ b/src/ctlsock.c
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,571 @@
 +/*
 + * ctlsock.c
 + *
@@ -375,15 +458,18 @@ index 00000000..f9763ac6
 +   int runtime;                    /* minutes, -1 = off */
 +   int maxtime;                    /* seconds, 0 = off */
 +   int outletsoff;
++   int fvunlock;
 +};
 +static char ctl_cfgpath[APC_FILENAME_MAX];
 +static ShutdownSettings ctl_base;  /* from apcupsd.conf, used for unset keys */
 +
 +static void ctl_describe(const UPSINFO *ups, char *buf, size_t len)
 +{
-+   snprintf(buf, len, "shutdown=%s battery=%d minutes=%d timeout=%d outletsoff=%s",
++   snprintf(buf, len, "shutdown=%s battery=%d minutes=%d timeout=%d outletsoff=%s "
++      "fvunlock=%s fvkey=%s",
 +      ups->noshutdown ? "off" : "on", ups->percent, ups->runtime, ups->maxtime,
-+      ups->outletsoff ? "on" : "off");
++      ups->outletsoff ? "on" : "off", ups->fvunlock ? "on" : "off",
++      access(FV_KEYFILE, R_OK) == 0 ? "yes" : "no");
 +}
 +
 +static bool ctl_onoff(const char *val, int *out)
@@ -447,6 +533,8 @@ index 00000000..f9763ac6
 +         st->noshutdown = !on;
 +      } else if (strcasecmp(key, "OUTLETSOFF") == 0) {
 +         good = ctl_onoff(val, &st->outletsoff);
++      } else if (strcasecmp(key, "FVUNLOCK") == 0) {
++         good = ctl_onoff(val, &st->fvunlock);
 +      } else if (strcasecmp(key, "BATTERYLEVEL") == 0) {
 +         good = ctl_int(val, -1, 5, 95, &st->percent);
 +      } else if (strcasecmp(key, "MINUTES") == 0) {
@@ -474,6 +562,7 @@ index 00000000..f9763ac6
 +   ups->runtime = st->runtime;
 +   ups->maxtime = st->maxtime;
 +   ups->outletsoff = st->outletsoff;
++   ups->fvunlock = st->fvunlock;
 +}
 +
 +/* "reload-settings": runs on the device thread, which uses these values */
@@ -773,6 +862,7 @@ index 00000000..f9763ac6
 +   ctl_base.runtime = ups->runtime;
 +   ctl_base.maxtime = ups->maxtime;
 +   ctl_base.outletsoff = ups->outletsoff;
++   ctl_base.fvunlock = ups->fvunlock;
 +   if (access(ctl_cfgpath, F_OK) != 0)
 +      return;
 +
@@ -1260,7 +1350,7 @@ index f56770e3..1cea37ba 100644
     {
        int ci;
 diff --git a/src/lib/apcconfig.c b/src/lib/apcconfig.c
-index cc1611f9..31f1539b 100644
+index cc1611f9..3aacdf67 100644
 --- a/src/lib/apcconfig.c
 +++ b/src/lib/apcconfig.c
 @@ -150,6 +150,10 @@ static const PAIRS table[] = {
@@ -1274,7 +1364,7 @@ index cc1611f9..31f1539b 100644
     /* Configuration parameters for event logging */
     {"EVENTSFILE",    match_str, WHERE(eventfile),    SIZE(eventfile)},
     {"EVENTSFILEMAX", match_int, WHERE(eventfilemax), 0},
-@@ -533,6 +537,11 @@ void init_ups_struct(UPSINFO *ups)
+@@ -533,6 +537,12 @@ void init_ups_struct(UPSINFO *ups)
     strlcpy(ups->beepstate, "-1", sizeof(ups->beepstate));      /* no value */
  
     ups->nisip[0] = 0;              /* no nis IP file as default */
@@ -1283,6 +1373,7 @@ index cc1611f9..31f1539b 100644
 +   ups->noshutdown = FALSE;        /* apcupsd shuts the host down */
 +   ups->outletsoff = FALSE;        /* leave the UPS output on */
 +   ups->limit_time = 0;
++   ups->fvunlock = FALSE;
  
     ups->lockfile = -1;
  

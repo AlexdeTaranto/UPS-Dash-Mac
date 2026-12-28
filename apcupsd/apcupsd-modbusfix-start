@@ -1,8 +1,0 @@
-#!/bin/sh
-# Starts the patched apcupsd (Modbus WaitIdle fix + control socket), like
-# Homebrew's apcupsd-start: clear the power-failure flags left by a UPS
-# shutdown, then run the daemon. Installed by mac-ups-kit.
-rm -f @PREFIX@/etc/apcupsd/powerfail
-rm -f /etc/nologin
-
-exec /usr/local/sbin/apcupsd-modbusfix "$@"

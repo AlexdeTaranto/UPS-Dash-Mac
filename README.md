@@ -46,10 +46,12 @@ The installer:
 1. Installs `apcupsd`, `telegraf`, `prometheus`, `grafana` and `python` with Homebrew, and pins `apcupsd`.
 2. Downloads the apcupsd 3.14.14 source, checks its checksum, then patches and builds it.
 3. Writes the config files under `$(brew --prefix)/etc`. It keeps any file it replaces as `<file>.pre-kit`.
-4. Asks for your password once. It needs it to install the daemon (`/usr/local/sbin/apcupsd-modbusfix` and `/Library/LaunchDaemons/org.apcupsd.apcupsd.plist`) and to turn on `pmset autorestart`, so the Mac starts again when mains power returns.
+4. Asks for your password once. It needs it to install the daemon (under `/usr/local`, where only root can change it, and `/Library/LaunchDaemons/org.apcupsd.apcupsd.plist`) and to turn on `pmset autorestart`, so the Mac starts again when mains power returns.
 5. Starts everything, gives Grafana's `admin` account a random password (saved in `~/.grafana-ups-admin-password`), and runs `./check.sh`.
 
 Running it again is safe: it reapplies the kit, which is how you update.
+
+**If you installed before 28 December 2026, update.** Earlier versions ran a script and loaded USB libraries as root from Homebrew's folders, which your own account can change, so any program running as you could have gained root. apcupsd now runs only root-owned files.
 
 | Address | What |
 |---|---|
@@ -77,7 +79,11 @@ The check is read-only. It checks four things:
 
 - **Who shuts the Mac down, and when:** use http://127.0.0.1:9274/shutdown, linked from the dashboards. Choose apcupsd or macOS and set the limits for each. The choices are saved in `apcupsd-control.conf`, override `settings.conf`, and survive a reinstall. macOS can only do it while you are logged in, because the icon bridge that shows it the UPS runs in your login session.
 - **Start again after a power cut:** a Mac only starts by itself after losing power, but the UPS normally keeps its outlets on. An option on the same page has the UPS turn all its outlets off 2 minutes after a power-cut shutdown, and back on when mains returns. It is off by default. Tested on an SMT1500I by unplugging it, with apcupsd doing the shutdown. With macOS doing the shutdown, this option has only been tested with a simulated UPS.
-- **Default thresholds and polling:** edit `apcupsd/settings.conf`, then run `./install.sh --skip-build`. The installer applies these lines on top of Homebrew's default `apcupsd.conf`.
+- **Skip the FileVault password after a power cut (optional):** with FileVault on, the Mac starts but waits for the disk password before macOS runs. To let it start as far as the login window, store a key with `sudo /usr/local/sbin/ups-fv-unlock setup`, check it with `sudo /usr/local/sbin/ups-fv-unlock arm`, then tick the option on the same page. It works only when apcupsd shuts the Mac down. **The whole sequence has not yet been tested with a real power cut**, only with a simulated UPS.
+  - The key is your FileVault recovery key, or a user's password. It's kept on the encrypted disk in a file only root can read, and left out of Time Machine. Anything running as root can read it.
+  - From the power-cut shutdown until the next start, anyone who has the Mac can start it as far as the login window without the FileVault password.
+  - `sudo /usr/local/sbin/ups-fv-unlock remove` deletes the key. macOS's one-time unlock is only documented for restarts. It worked after a shutdown and power loss on an M4 Max with macOS 15.7.
+- **Default thresholds and polling:** edit `apcupsd/settings.conf`, then run `./install.sh --skip-build`. The installer applies these lines on top of Homebrew's default `apcupsd.conf`, then copies the result to `/usr/local/etc/ups-dash`, which is the one apcupsd reads.
 - **Preview without changing anything:** `./install.sh --stage /tmp/kit-preview` writes every config file into that folder instead.
 
 ## Move history to a new Mac (optional)
