@@ -76,7 +76,7 @@ The check is read-only. It checks four things:
 ## Change settings
 
 - **Who shuts the Mac down, and when:** use http://127.0.0.1:9274/shutdown, linked from the dashboards. Choose apcupsd or macOS and set the limits for each. The choices are saved in `apcupsd-control.conf`, override `settings.conf`, and survive a reinstall. macOS can only do it while you are logged in, because the icon bridge that shows it the UPS runs in your login session.
-- **Start again after a power cut:** a Mac only starts by itself after losing power, but the UPS normally keeps its outlets on. An option on the same page has the UPS turn all its outlets off 2 minutes after a power-cut shutdown, and back on when mains returns. It is off by default. **Not yet tested with a real power cut**, only with a simulated UPS.
+- **Start again after a power cut:** a Mac only starts by itself after losing power, but the UPS normally keeps its outlets on. An option on the same page has the UPS turn all its outlets off 2 minutes after a power-cut shutdown, and back on when mains returns. It is off by default. Tested on an SMT1500I by unplugging it, with apcupsd doing the shutdown. With macOS doing the shutdown, this option has only been tested with a simulated UPS.
 - **Default thresholds and polling:** edit `apcupsd/settings.conf`, then run `./install.sh --skip-build`. The installer applies these lines on top of Homebrew's default `apcupsd.conf`.
 - **Preview without changing anything:** `./install.sh --stage /tmp/kit-preview` writes every config file into that folder instead.
 
