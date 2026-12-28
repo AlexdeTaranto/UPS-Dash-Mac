@@ -1,4 +1,4 @@
-# mac-ups-kit
+# UPS-Dash-Mac
 
 Sets up an APC Smart-UPS on a Mac (USB cable, Modbus):
 
@@ -23,7 +23,8 @@ Stock apcupsd 3.14.14 has a bug in its Modbus-over-USB driver. Readings can free
 ## Install
 
 ```sh
-cd mac-ups-kit
+git clone https://github.com/AlexdeTaranto/UPS-Dash-Mac.git
+cd UPS-Dash-Mac
 ./install.sh
 ```
 
@@ -94,3 +95,7 @@ lib/        apply-settings.py
 ```
 
 Files use `@PREFIX@` (Homebrew prefix) and `@HOME@` as placeholders. The installer fills them in.
+
+## Licence
+
+GNU General Public License, version 2 only. See [LICENSE](LICENSE). The kit patches [apcupsd](http://www.apcupsd.org/), which uses the same licence.
