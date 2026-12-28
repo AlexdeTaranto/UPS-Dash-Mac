@@ -9,6 +9,12 @@ Sets up an APC Smart-UPS on a Mac (USB cable, Modbus):
 
 Everything listens on 127.0.0.1 only. Nothing is reachable from the network.
 
+![The UPS dashboard in Grafana during an hour with one power cut](docs/dashboard.png)
+
+| Shutdown settings | Control panel |
+|---|---|
+| ![Choosing whether macOS or apcupsd shuts the Mac down, and at what limits](docs/shutdown-settings.png) | ![UPS status and buttons for tests, calibration, alarms and power](docs/controls.png) |
+
 ## Why apcupsd is patched
 
 Stock apcupsd 3.14.14 has a bug in its Modbus-over-USB driver. Readings can freeze for minutes while the status still says ONLINE, so a power cut can go unnoticed. The patch fixes that. It also adds a local control socket so the control panel can send commands while apcupsd keeps watching the UPS. The source is `apcupsd/apcupsd-patched.patch`. It's the diff of branch `feature/control-socket` in the apcupsd git import, against release 3.14.14.
@@ -92,6 +98,7 @@ telegraf/   telegraf.conf, telegraf-apcaccess.sh
 prometheus/ prometheus.yml, prometheus.args (5-year retention)
 grafana/    grafana.ini, provisioning, dashboards
 lib/        apply-settings.py
+docs/       screenshots
 ```
 
 Files use `@PREFIX@` (Homebrew prefix) and `@HOME@` as placeholders. The installer fills them in.
