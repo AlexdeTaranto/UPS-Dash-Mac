@@ -15,6 +15,13 @@ Everything listens on 127.0.0.1 only. Nothing is reachable from the network.
 |---|---|
 | ![Choosing whether macOS or apcupsd shuts the Mac down, and at what limits](docs/shutdown-settings.png) | ![UPS status and buttons for tests, calibration, alarms and power](docs/controls.png) |
 
+<details>
+<summary><b>All metrics dashboard</b> (click to show every panel)</summary>
+
+![Every panel of the all metrics dashboard over 24 hours](docs/all-metrics.png)
+
+</details>
+
 ## Why apcupsd is patched
 
 Stock apcupsd 3.14.14 has a bug in its Modbus-over-USB driver. Readings can freeze for minutes while the status still says ONLINE, so a power cut can go unnoticed. The patch fixes that. It also adds a local control socket so the control panel can send commands while apcupsd keeps watching the UPS. The source is `apcupsd/apcupsd-patched.patch`. It's the diff of branch `feature/control-socket` in the apcupsd git import, against release 3.14.14.
