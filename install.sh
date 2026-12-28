@@ -67,7 +67,7 @@ render_user_files() {
   "$PYTHON" -I "$KIT/lib/apply-settings.py" "$KIT/apcupsd/settings.conf" "$conf"
   # Keep the choices made on the panel's shutdown settings page
   local ctl="$ROOT$ETC/apcupsd/apcupsd-control.conf" saved=""
-  if [ -e "$ctl" ]; then saved="$(grep -E '^(SHUTDOWN|BATTERYLEVEL|MINUTES|TIMEOUT) ' "$ctl" || true)"; fi
+  if [ -e "$ctl" ]; then saved="$(grep -E '^(SHUTDOWN|BATTERYLEVEL|MINUTES|TIMEOUT|OUTLETSOFF) ' "$ctl" || true)"; fi
   render apcupsd/apcupsd-control.conf "$ETC/apcupsd/apcupsd-control.conf"
   if [ -n "$saved" ]; then printf '%s\n' "$saved" >> "$ctl"; fi
 

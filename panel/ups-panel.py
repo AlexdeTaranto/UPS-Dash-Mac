@@ -141,7 +141,8 @@ def apcupsd_settings():
             return n if n > 0 else None
         secs = lim("timeout")
         return {"switchable": True, "enabled": v["shutdown"] == "on", "battery": lim("battery"),
-                "minutes": lim("minutes"), "after": secs and max(1, round(secs / 60))}
+                "minutes": lim("minutes"), "after": secs and max(1, round(secs / 60)),
+                "outlets_off": v["outletsoff"] == "on" if "outletsoff" in v else None}
     f = apcaccess_fields()
     def num(k):
         try:
@@ -151,7 +152,7 @@ def apcupsd_settings():
         return n if n > 0 else None
     secs = num("MAXTIME")
     return {"switchable": False, "enabled": True, "battery": num("MBATTCHG"),
-            "minutes": num("MINTIMEL"), "after": secs and max(1, round(secs / 60)), "error": msg}
+            "minutes": num("MINTIMEL"), "after": secs and max(1, round(secs / 60)), "outlets_off": None, "error": msg}
 
 
 def pmset(*args):
@@ -180,6 +181,8 @@ def refresh_settings_metrics():
     for name, helptext, v in (
         ("ups_shutdown_by_apcupsd", "1 if apcupsd shuts the Mac down on battery, 0 if it is left to macOS.",
          int(apc["enabled"])),
+        ("ups_outlets_off_after_shutdown", "1 if the UPS turns its outlets off after a power-cut shutdown, "
+         "until mains returns, so the Mac starts again.", int(bool(apc["outlets_off"]))),
         ("ups_macos_sees_ups", "1 if macOS currently sees the UPS (needed for macOS to shut down).",
          int(mac["visible"])),
         ("ups_shutdown_battery_percent", "Battery limit in use, percent; -1 = off.", use["battery"]),
@@ -252,6 +255,9 @@ def save_shutdown(form):
     if owner == "macos" and not mac["visible"]:
         return False, ("macOS can't see the UPS right now, so it could not shut the Mac down. "
                        "Check that the UPS icon bridge is running. Nothing was changed.")
+    outlets_off = form.get("outlets_off") == "1"
+    if outlets_off and apc["outlets_off"] is None:
+        return False, "The running apcupsd can't turn the outlets off after a shutdown. Nothing was changed."
     if not mac["known"] or any(mac[k] != mac_new[k] for k in LIMITS):
         ok, msg = control("macos-limits " + " ".join(
             str(mac_new[k] or "off") for k in ("battery", "after", "minutes")))
@@ -260,6 +266,7 @@ def save_shutdown(form):
             return False, f"macOS did not take the new limits ({msg}). Who shuts down was not changed."
     try:
         old = write_control_conf({
+            **({} if apc["outlets_off"] is None else {"OUTLETSOFF": "on" if outlets_off else "off"}),
             "SHUTDOWN": "on" if owner == "apcupsd" else "off",
             "BATTERYLEVEL": apc_new["battery"] or "off",
             "MINUTES": apc_new["minutes"] or "off",
@@ -268,11 +275,14 @@ def save_shutdown(form):
         return False, f"Could not write apcupsd-control.conf ({e}). apcupsd's settings were not changed."
     ok, msg = control("reload-settings")
     now = apcupsd_settings()
-    if not ok or now["enabled"] != (owner == "apcupsd") or any(now[k] != apc_new[k] for k in LIMITS):
+    if not ok or now["enabled"] != (owner == "apcupsd") or bool(now["outlets_off"]) != outlets_off or any(now[k] != apc_new[k] for k in LIMITS):
         replace_file(CONTROL_CONF, old)
         control("reload-settings")
         return False, f"apcupsd did not take the new settings ({msg}). Its previous ones were put back."
     return True, (f"{'apcupsd' if owner == 'apcupsd' else 'macOS'} now shuts the Mac down on battery. "
+                  + ("The UPS then turns its outlets off until mains returns, so the Mac starts again. "
+                     if outlets_off else "The Mac stays off afterwards until you press its power button, "
+                     "unless the UPS battery runs out. ") +
                   "The settings are in use already and stay after a restart.")
 
 
@@ -372,6 +382,12 @@ ACTIONS = {
                         "Cancel a pending UPS turn-off?",
                         "Stops a UPS turn-off countdown that is running. It does not stop a Mac "
                         "shutdown that has already started."),
+    "return-test": (f"return-test {OFF_DELAY}", "Test the restart after a power cut", "Power", False,
+                    "Test the restart after a power cut?",
+                    f"Checks the “turn the outlets off, back on with mains” command used after a power-cut "
+                    f"shutdown: the UPS starts its {OFF_DELAY} s countdown, then apcupsd cancels it at once "
+                    f"and checks it stopped. Nothing loses power. Only unplugging the UPS shows that the "
+                    f"outlets really come back on."),
     "outlet-test": (f"outlet-test {OFF_DELAY}", "Test the turn-off path", "Power", False,
                     "Test the UPS turn-off path?",
                     f"Checks the “Restart” and “Turn off” buttons without shutting anything down: "
@@ -541,6 +557,16 @@ def shutdown_page(handler):
                 "Also works at the login window. macOS&rsquo;s limits stay active, and whichever limit is "
                 "reached first wins.")
         + "</div>"
+        + '<div class="card"><h2>Start again when power returns</h2>'
+        + ('<p class="result-err">Not available: the running apcupsd doesn\'t support it yet.</p>'
+           if apc["outlets_off"] is None else "")
+        + f'<label><input type="checkbox" name="outlets_off" value="1"'
+          f'{" checked" if apc["outlets_off"] else ""}{" disabled" if apc["outlets_off"] is None else ""}>'
+          f'<span>After a power-cut shutdown, turn the UPS outlets off until mains returns<br>'
+          f'<span class="muted">The outlets go off about {OFF_DELAY // 60} minutes after the Mac shuts down, and back '
+          "on with mains power, which starts the Mac. Everything on the UPS loses power, monitors and network "
+          "switch too, even if mains returns within those minutes. Applies only when a limit below shuts the Mac "
+          "down, not when you shut it down yourself.</span></span></label></div>"
         + limit_card("mac", "macOS limits", "The same settings as System Settings &rsaquo; Energy &rsaquo; "
                      "UPS Options. Empty = off.", mac)
         + limit_card("apc", "apcupsd limits", "Used only while apcupsd is chosen above. It then also shuts "

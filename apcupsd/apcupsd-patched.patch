@@ -12,10 +12,10 @@ index fd347f8c..d1b3f755 100644
  
 diff --git a/include/ctlsock.h b/include/ctlsock.h
 new file mode 100644
-index 00000000..e55cb572
+index 00000000..9047820d
 --- /dev/null
 +++ b/include/ctlsock.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,77 @@
 +/*
 + * ctlsock.h
 + *
@@ -42,6 +42,12 @@ index 00000000..e55cb572
 +#define CTL_MIN_OFF_DELAY  30
 +#define CTL_MAX_OFF_DELAY  600
 +
++/* Seconds from apcupsd being stopped to the UPS output turning off */
++#define CTL_EXIT_OFF_DELAY 120
++
++/* A limit reached longer ago than this did not cause the current shutdown */
++#define CTL_LIMIT_FRESH    60
++
 +/*
 + * A command passed from the control socket thread to the device thread,
 + * which hands it to the driver via device_entry_point(DEVICE_CMD_CONTROL).
@@ -56,7 +62,7 @@ index 00000000..e55cb572
 +
 +/*
 + * Read CONTROLSOCKET / CONTROLGROUP and the shutdown settings (SHUTDOWN,
-+ * BATTERYLEVEL, MINUTES, TIMEOUT, which override apcupsd.conf) from
++ * BATTERYLEVEL, MINUTES, TIMEOUT, OUTLETSOFF, which override apcupsd.conf) from
 + * apcupsd-control.conf next to the main config file, if present. The shutdown
 + * settings are read again on the "reload-settings" command. Keeping them out of apcupsd.conf lets stock
 + * tools that parse it (apcaccess, apctest) keep working.
@@ -66,11 +72,22 @@ index 00000000..e55cb572
 +/* Control socket thread (started from apcupsd.c when CONTROLSOCKET is set) */
 +void do_control(UPSINFO *ups);
 +
++/* At startup: stop a turn-off countdown left from before. Device thread only. */
++void ctl_cancel_leftover(UPSINFO *ups);
++
 +/* True if a command is waiting for the device thread */
 +bool ctl_pending(void);
 +
 +/* Run a waiting command, if any. Called only from the device thread. */
 +void ctl_process(UPSINFO *ups);
++
++/*
++ * Called when apcupsd is told to stop. With OUTLETSOFF on, and if that is
++ * because a shutdown limit was reached on battery, have the UPS turn its
++ * output off after CTL_EXIT_OFF_DELAY and back on when mains returns, so that
++ * this computer sees a power loss and starts again.
++ */
++void ctl_outlets_off_on_exit(UPSINFO *ups);
 +
 +/* Shut this computer down the same way a power failure does (action.c) */
 +void control_shutdown(UPSINFO *ups, const char *why);
@@ -89,16 +106,18 @@ index e67bf29e..b7a10628 100644
  /* Support routines. */
  UpsDriver *attach_driver(UPSINFO *ups);
 diff --git a/include/struct.h b/include/struct.h
-index ba80ea72..2464090a 100644
+index ba80ea72..39235e34 100644
 --- a/include/struct.h
 +++ b/include/struct.h
-@@ -332,6 +332,9 @@ class UPSINFO {
+@@ -332,6 +332,11 @@ class UPSINFO {
     int percent;                    /* shutdown when batt % less than this */
     int runtime;                    /* shutdown when runtime less than this */
     char nisip[64];                 /* IP for NIS */
 +   char ctlsock[APC_FILENAME_MAX]; /* control socket path, empty = off */
 +   char ctlgroup[64];              /* group allowed to use control socket */
 +   int noshutdown;                 /* on battery: leave host shutdown to the OS */
++   int outletsoff;                 /* after a power-cut shutdown, UPS output off */
++   time_t limit_time;              /* when a shutdown limit was last seen reached */
     int statusport;                 /* NIS port */
     int netstats;                   /* turn on/off network status */
     int logstats;                   /* turn on/off logging of status info */
@@ -146,10 +165,19 @@ index 0de6d468..bb708d2e 100644
  apcaccess_srcs  := apcaccess.c
  apctest_srcs    := apctest.c
 diff --git a/src/action.c b/src/action.c
-index f5d32472..3c3fadcc 100644
+index f5d32472..f9362b9c 100644
 --- a/src/action.c
 +++ b/src/action.c
-@@ -236,6 +236,17 @@ static void do_shutdown(UPSINFO *ups, int cmdtype)
+@@ -104,6 +104,8 @@ void generate_event(UPSINFO *ups, int event)
+    case CMDRUNLIMIT:
+    case CMDLOADLIMIT:
+    case CMDEMERGENCY:
++      ups->limit_time = time(NULL);   /* see ctl_outlets_off_on_exit() */
++      /* fall through */
+    case CMDREMOTEDOWN:
+       log_event(ups, event_msg[CMDDOSHUTDOWN].level,
+          event_msg[CMDDOSHUTDOWN].msg);
+@@ -236,6 +238,59 @@ static void do_shutdown(UPSINFO *ups, int cmdtype)
        powerfail(2);
  }
  
@@ -164,10 +192,52 @@ index f5d32472..3c3fadcc 100644
 +   do_shutdown(ups, CMDDOSHUTDOWN);
 +}
 +
++/*
++ * With SHUTDOWN off: has the operating system's own UPS shutdown limit been
++ * reached? Used only to recognise its shutdown afterwards, never to start one.
++ * macOS gets charge and runtime rounded to whole numbers and may learn of the
++ * outage a little later than we do, hence the rounding and the slack.
++ */
++static bool os_limit_reached(UPSINFO *ups, time_t now)
++{
++#ifdef __APPLE__
++   static time_t last_read = 0;
++   static int level, after, remain;     /* 0 = off */
++
++   if (now - last_read >= 10 || now < last_read) {
++      char line[128], name[32], state[8];
++      int val;
++      FILE *p = popen("/usr/bin/pmset -g ups", "r");
++      if (p) {
++         level = after = remain = 0;
++         while (fgets(line, sizeof(line), p)) {
++            if (sscanf(line, " %31s %7s %d", name, state, &val) != 3 ||
++                strcmp(state, "on") != 0 || val <= 0)
++               continue;
++            if (strcmp(name, "haltlevel") == 0)
++               level = val;
++            else if (strcmp(name, "haltafter") == 0)
++               after = val;
++            else if (strcmp(name, "haltremain") == 0)
++               remain = val;
++         }
++         pclose(p);
++         last_read = now;
++      }
++   }
++   return (level && (int)(ups->BattChg + 0.5) <= level) ||
++          (remain && (int)(ups->TimeLeft + 0.5) <= remain) ||
++          (after && ups->last_onbatt_time > 0 &&
++             now - ups->last_onbatt_time >= after * 60 - 10);
++#else
++   return false;
++#endif
++}
++
  /* These are the different "states" that the UPS can be in. */
  enum a_state {
     st_PowerFailure,
-@@ -490,6 +501,14 @@ void do_action(UPSINFO *ups)
+@@ -490,6 +545,16 @@ void do_action(UPSINFO *ups)
              ups->ShutDown = now;   /* wait a bit before doing again */
              ups->set_shutdown();
           }
@@ -179,14 +249,27 @@ index f5d32472..3c3fadcc 100644
 +          */
 +         ups->clear_shut_load();
 +         ups->clear_shut_ltime();
++         if (ups->outletsoff && os_limit_reached(ups, now))
++            ups->limit_time = now;
        } else {                     /* not shutdown yet */
           /*
            * Did MaxTimeOnBattery Expire?  (TIMEOUT in apcupsd.conf)
 diff --git a/src/apcupsd.c b/src/apcupsd.c
-index 6f7f4f62..43035674 100644
+index 6f7f4f62..9022487e 100644
 --- a/src/apcupsd.c
 +++ b/src/apcupsd.c
-@@ -177,6 +177,7 @@ int main(int argc, char *argv[])
+@@ -49,6 +49,10 @@ void apcupsd_terminate(int sig)
+    if (sig != 0)
+       log_event(ups, LOG_WARNING, "apcupsd exiting, signal %u", sig);
+ 
++   /* Needs the device thread, so before clean_threads() */
++   if (sig == SIGTERM)
++      ctl_outlets_off_on_exit(ups);
++
+    clean_threads();
+    clear_files();
+    if (ups->driver)
+@@ -177,6 +181,7 @@ int main(int argc, char *argv[])
  
     check_for_config(ups, cfgfile);
     Dmsg(10, "Config file %s processed.\n", cfgfile);
@@ -194,7 +277,7 @@ index 6f7f4f62..43035674 100644
  
     /*
      * Disallow --kill-on-powerfail in conjunction with simple signaling
-@@ -251,6 +252,12 @@ int main(int argc, char *argv[])
+@@ -251,6 +256,12 @@ int main(int argc, char *argv[])
        Dmsg(10, "NIS thread started.\n");
     }
  
@@ -209,10 +292,10 @@ index 6f7f4f62..43035674 100644
  
 diff --git a/src/ctlsock.c b/src/ctlsock.c
 new file mode 100644
-index 00000000..ce24257a
+index 00000000..f9763ac6
 --- /dev/null
 +++ b/src/ctlsock.c
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,564 @@
 +/*
 + * ctlsock.c
 + *
@@ -272,6 +355,7 @@ index 00000000..ce24257a
 +   { "restart",         true  },  /* shut host down, UPS output off, back on */
 +   { "poweroff",        true  },  /* shut host down, UPS output off, stays off */
 +   { "outlet-test",     true  },  /* "poweroff" on the UPS only, then cancel */
++   { "return-test",     true  },  /* off, back on with mains; then cancel */
 +   { "reload-settings", false },  /* re-read apcupsd-control.conf */
 +   { NULL,              false }
 +};
@@ -290,14 +374,25 @@ index 00000000..ce24257a
 +   int percent;                    /* -1 = off */
 +   int runtime;                    /* minutes, -1 = off */
 +   int maxtime;                    /* seconds, 0 = off */
++   int outletsoff;
 +};
 +static char ctl_cfgpath[APC_FILENAME_MAX];
 +static ShutdownSettings ctl_base;  /* from apcupsd.conf, used for unset keys */
 +
 +static void ctl_describe(const UPSINFO *ups, char *buf, size_t len)
 +{
-+   snprintf(buf, len, "shutdown=%s battery=%d minutes=%d timeout=%d",
-+      ups->noshutdown ? "off" : "on", ups->percent, ups->runtime, ups->maxtime);
++   snprintf(buf, len, "shutdown=%s battery=%d minutes=%d timeout=%d outletsoff=%s",
++      ups->noshutdown ? "off" : "on", ups->percent, ups->runtime, ups->maxtime,
++      ups->outletsoff ? "on" : "off");
++}
++
++static bool ctl_onoff(const char *val, int *out)
++{
++   bool on = strcasecmp(val, "on") == 0;
++   if (!on && strcasecmp(val, "off") != 0)
++      return false;
++   *out = on;
++   return true;
 +}
 +
 +static bool ctl_int(const char *val, int off, int min, int max, int *out)
@@ -347,12 +442,11 @@ index 00000000..ce24257a
 +         if (startup)
 +            strlcpy(ups->ctlgroup, val, sizeof(ups->ctlgroup));
 +      } else if (strcasecmp(key, "SHUTDOWN") == 0) {
-+         if (strcasecmp(val, "on") == 0)
-+            st->noshutdown = FALSE;
-+         else if (strcasecmp(val, "off") == 0)
-+            st->noshutdown = TRUE;
-+         else
-+            good = false;
++         int on = TRUE;
++         good = ctl_onoff(val, &on);
++         st->noshutdown = !on;
++      } else if (strcasecmp(key, "OUTLETSOFF") == 0) {
++         good = ctl_onoff(val, &st->outletsoff);
 +      } else if (strcasecmp(key, "BATTERYLEVEL") == 0) {
 +         good = ctl_int(val, -1, 5, 95, &st->percent);
 +      } else if (strcasecmp(key, "MINUTES") == 0) {
@@ -379,6 +473,7 @@ index 00000000..ce24257a
 +   ups->percent = st->percent;
 +   ups->runtime = st->runtime;
 +   ups->maxtime = st->maxtime;
++   ups->outletsoff = st->outletsoff;
 +}
 +
 +/* "reload-settings": runs on the device thread, which uses these values */
@@ -499,7 +594,7 @@ index 00000000..ce24257a
 +}
 +
 +/* Post a request and wait for the device thread to run it */
-+static void ctl_submit(CtlRequest *req)
++static void ctl_submit(CtlRequest *req, int timeout = CTL_REPLY_TIMEOUT)
 +{
 +   struct timespec deadline;
 +   struct timeval now;
@@ -516,7 +611,7 @@ index 00000000..ce24257a
 +   ctl_done = false;
 +
 +   gettimeofday(&now, NULL);
-+   deadline.tv_sec = now.tv_sec + CTL_REPLY_TIMEOUT;
++   deadline.tv_sec = now.tv_sec + timeout;
 +   deadline.tv_nsec = now.tv_usec * 1000;
 +   while (!ctl_done) {
 +      if (pthread_cond_timedwait(&ctl_cond, &ctl_mutex, &deadline) == ETIMEDOUT)
@@ -533,14 +628,42 @@ index 00000000..ce24257a
 +      req->ok = false;
 +      snprintf(req->reply, sizeof(req->reply),
 +         "UPS thread busy for %d s; command withdrawn, not run",
-+         CTL_REPLY_TIMEOUT);
++         timeout);
 +   } else {
 +      req->ok = false;
 +      snprintf(req->reply, sizeof(req->reply),
 +         "command still running after %d s; check the events log",
-+         CTL_REPLY_TIMEOUT);
++         timeout);
 +   }
 +   V(ctl_mutex);
++}
++
++void ctl_outlets_off_on_exit(UPSINFO *ups)
++{
++   CtlRequest req;
++   time_t now = time(NULL);
++
++   if (!ups->outletsoff || !ups->limit_time || now < ups->limit_time ||
++       now - ups->limit_time > CTL_LIMIT_FRESH)
++      return;
++
++   memset(&req, 0, sizeof(req));
++   /* Not in ctl_commands[], so the socket cannot ask for it */
++   strlcpy(req.cmd, "outlets-off-until-mains", sizeof(req.cmd));
++   req.arg = CTL_EXIT_OFF_DELAY;
++   /* launchd kills us 20 s after SIGTERM; the outcome is logged */
++   ctl_submit(&req, 12);
++   if (!req.ok)
++      log_event(ups, LOG_WARNING, "UPS output stays on: %s", req.reply);
++}
++
++void ctl_cancel_leftover(UPSINFO *ups)
++{
++   CtlRequest req;
++   memset(&req, 0, sizeof(req));
++   strlcpy(req.cmd, "cancel-leftover", sizeof(req.cmd));
++   if (device_entry_point(ups, DEVICE_CMD_CONTROL, &req) && req.reply[0])
++      log_event(ups, LOG_WARNING, "UPS turn-off left from before startup: %s", req.reply);
 +}
 +
 +/* Parse "name" or "name <seconds>". Returns false with req->reply set. */
@@ -649,6 +772,7 @@ index 00000000..ce24257a
 +   ctl_base.percent = ups->percent;
 +   ctl_base.runtime = ups->runtime;
 +   ctl_base.maxtime = ups->maxtime;
++   ctl_base.outletsoff = ups->outletsoff;
 +   if (access(ctl_cfgpath, F_OK) != 0)
 +      return;
 +
@@ -731,15 +855,23 @@ index 00000000..ce24257a
 +void ctl_read_config(UPSINFO *ups, const char *cfgfile) { }
 +bool ctl_pending(void) { return false; }
 +void ctl_process(UPSINFO *ups) { }
++void ctl_outlets_off_on_exit(UPSINFO *ups) { }
++void ctl_cancel_leftover(UPSINFO *ups) { }
 +void do_control(UPSINFO *ups) { }
 +
 +#endif
 diff --git a/src/device.c b/src/device.c
-index ff54391a..e9d700e2 100644
+index ff54391a..299f8f7e 100644
 --- a/src/device.c
 +++ b/src/device.c
-@@ -231,6 +231,9 @@ void do_device(UPSINFO *ups)
+@@ -229,8 +229,15 @@ void do_device(UPSINFO *ups)
+    /* get all data so apcaccess is happy */
+    fillUPS(ups);
  
++   /* Switched on again during the turn-off delay of an earlier shutdown? */
++   if (ups->outletsoff)
++      ctl_cancel_leftover(ups);
++
     while(1)
     {
 +      /* Run a command from the control socket, if one is waiting */
@@ -777,7 +909,7 @@ index 42b3c47e..1ff20420 100644
     return false;
  }
 diff --git a/src/drivers/modbus/modbus.cpp b/src/drivers/modbus/modbus.cpp
-index 39535643..2a2db3f2 100644
+index 39535643..8593228c 100644
 --- a/src/drivers/modbus/modbus.cpp
 +++ b/src/drivers/modbus/modbus.cpp
 @@ -133,6 +133,10 @@ bool ModbusUpsDriver::check_state()
@@ -801,7 +933,7 @@ index 39535643..2a2db3f2 100644
     case DEVICE_CMD_GET_SELFTEST_MSG:
     default:
        return false;
-@@ -631,6 +638,280 @@ bool ModbusUpsDriver::entry_point(int command, void *data)
+@@ -631,6 +638,303 @@ bool ModbusUpsDriver::entry_point(int command, void *data)
     return true;
  }
  
@@ -888,11 +1020,24 @@ index 39535643..2a2db3f2 100644
 +   if (strcmp(req->cmd, "cancel-shutdown") == 0)
 +      return control_cancel(req);
 +   if (strcmp(req->cmd, "restart") == 0)
-+      return control_schedule(req, true);
++      return control_schedule(req, OC_OUTPUT_REBOOT);
 +   if (strcmp(req->cmd, "poweroff") == 0)
-+      return control_schedule(req, false);
++      return control_schedule(req, OC_OUTPUT_OFF);
 +   if (strcmp(req->cmd, "outlet-test") == 0)
-+      return control_schedule(req, false, true);
++      return control_schedule(req, OC_OUTPUT_OFF, true);
++   if (strcmp(req->cmd, "return-test") == 0)
++      return control_schedule(req, OC_OUTPUT_SHUTDOWN, true);
++   if (strcmp(req->cmd, "outlets-off-until-mains") == 0)
++      return control_schedule(req, OC_OUTPUT_SHUTDOWN);
++   if (strcmp(req->cmd, "cancel-leftover") == 0) {
++      uint32_t present;
++      int64_t cd[NUM_OUTLET_GROUPS];
++      if (outlet_targets(&present, req) && outlet_countdowns(present, cd, req))
++         for (unsigned int i = 0; i < NUM_OUTLET_GROUPS; i++)
++            if (cd[i] >= 0)
++               return control_cancel(req);
++      return true;
++   }
 +
 +   CTL_REPLY("command not supported by the MODBUS driver");
 +   return true;
@@ -999,10 +1144,14 @@ index 39535643..2a2db3f2 100644
 + * off until switched on at the UPS. The host is only shut down once the UPS
 + * confirms its countdown is running; otherwise the command is cancelled.
 + *
++ * action is OC_OUTPUT_REBOOT (restart), OC_OUTPUT_OFF (poweroff), or
++ * OC_OUTPUT_SHUTDOWN: off, then back on when mains is present, for a host that
++ * is already shutting down in a power cut.
++ *
 + * dry_run ("outlet-test"): do every UPS step, then cancel the countdown and
 + * confirm it stopped, without shutting the host down.
 + */
-+bool ModbusUpsDriver::control_schedule(CtlRequest *req, bool restart, bool dry_run)
++bool ModbusUpsDriver::control_schedule(CtlRequest *req, uint32_t action, bool dry_run)
 +{
 +   uint32_t present, targets = 0;
 +   int delay = req->arg;
@@ -1027,7 +1176,7 @@ index 39535643..2a2db3f2 100644
 +
 +   // 2. Send the outlet command
 +   uint32_t cmd = targets | OC_SRC_USB | OC_USE_OFF_DELAY | OC_USE_ON_DELAY |
-+      (restart ? OC_OUTPUT_REBOOT : OC_OUTPUT_OFF);
++      action;
 +   if (!write_int_to_ups(REG_OUTLET_CMD, cmd)) {
 +      CTL_REPLY("the UPS did not accept the outlet command; nothing was shut down");
 +      return true;
@@ -1061,12 +1210,18 @@ index 39535643..2a2db3f2 100644
 +            (long long)longest);
 +         return true;
 +      }
++      if (running && action == OC_OUTPUT_SHUTDOWN) {
++         req->ok = true;
++         CTL_REPLY("UPS output turns off in %lld s and comes back on when mains "
++            "power is present", (long long)longest);
++         return true;
++      }
 +      if (running) {
 +         req->ok = true;
 +         req->halt_host = true;
 +         CTL_REPLY("UPS output turns off in %lld s and %s; shutting down this computer now",
 +            (long long)longest,
-+            restart ? "comes back on after the UPS's reboot delay"
++            action == OC_OUTPUT_REBOOT ? "comes back on after the UPS's reboot delay"
 +                    : "stays off until switched on at the UPS");
 +         return true;
 +      }
@@ -1083,7 +1238,7 @@ index 39535643..2a2db3f2 100644
  {
     if (reg.type != DT_STRING)
 diff --git a/src/drivers/modbus/modbus.h b/src/drivers/modbus/modbus.h
-index f56770e3..5744150e 100644
+index f56770e3..1cea37ba 100644
 --- a/src/drivers/modbus/modbus.h
 +++ b/src/drivers/modbus/modbus.h
 @@ -71,8 +71,17 @@ public:
@@ -1099,13 +1254,13 @@ index f56770e3..5744150e 100644
 +   bool outlet_countdowns(uint32_t present, int64_t *cd, CtlRequest *req);
 +   bool control_status(CtlRequest *req);
 +   bool control_cancel(CtlRequest *req);
-+   bool control_schedule(CtlRequest *req, bool restart, bool dry_run = false);
++   bool control_schedule(CtlRequest *req, uint32_t action, bool dry_run = false);
 +
     struct CiInfo
     {
        int ci;
 diff --git a/src/lib/apcconfig.c b/src/lib/apcconfig.c
-index cc1611f9..c621ca23 100644
+index cc1611f9..31f1539b 100644
 --- a/src/lib/apcconfig.c
 +++ b/src/lib/apcconfig.c
 @@ -150,6 +150,10 @@ static const PAIRS table[] = {
@@ -1119,13 +1274,15 @@ index cc1611f9..c621ca23 100644
     /* Configuration parameters for event logging */
     {"EVENTSFILE",    match_str, WHERE(eventfile),    SIZE(eventfile)},
     {"EVENTSFILEMAX", match_int, WHERE(eventfilemax), 0},
-@@ -533,6 +537,9 @@ void init_ups_struct(UPSINFO *ups)
+@@ -533,6 +537,11 @@ void init_ups_struct(UPSINFO *ups)
     strlcpy(ups->beepstate, "-1", sizeof(ups->beepstate));      /* no value */
  
     ups->nisip[0] = 0;              /* no nis IP file as default */
 +   ups->ctlsock[0] = 0;            /* control socket off by default */
 +   ups->ctlgroup[0] = 0;           /* root only */
 +   ups->noshutdown = FALSE;        /* apcupsd shuts the host down */
++   ups->outletsoff = FALSE;        /* leave the UPS output on */
++   ups->limit_time = 0;
  
     ups->lockfile = -1;
  
