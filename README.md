@@ -9,7 +9,7 @@ Sets up an APC Smart-UPS on a Mac (USB cable, Modbus):
 
 Everything listens on 127.0.0.1 only. Nothing is reachable from the network.
 
-![The UPS dashboard in Grafana during an hour with one power cut](docs/dashboard.png)
+![The UPS dashboard in Grafana over 24 hours, with one power cut](docs/dashboard.png)
 
 | Shutdown settings | Control panel |
 |---|---|
