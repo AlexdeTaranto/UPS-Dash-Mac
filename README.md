@@ -2,7 +2,7 @@
 
 Sets up an APC Smart-UPS on a Mac (USB cable, Modbus):
 
-- **Shutdown protection.** apcupsd 3.14.14, patched, shuts the Mac down cleanly on a power cut. It does this when the battery reaches 20 % or 10 minutes of runtime are left.
+- **Shutdown protection.** apcupsd 3.14.14, patched, shuts the Mac down cleanly on a power cut. It does this when the battery reaches 20 % or 10 minutes of runtime are left. You can change the limits, or leave the shutdown to macOS.
 - **Menu bar UPS icon.** A small bridge shows apcupsd's readings to macOS. It hides the icon if the readings stop.
 - **Graphs.** Telegraf, Prometheus and Grafana record the readings every 5 seconds and keep 5 years of history. There are two dashboards: "UPS" and "UPS - all metrics".
 - **Energy counter and control panel.** This is a local web page at http://127.0.0.1:9274/control. It shows kWh used, with a reset. It also has buttons for self-test, calibration, the alarm, and switching the UPS output off or restarting it after the Mac shuts down.
@@ -61,7 +61,8 @@ The check is read-only. It checks four things:
 
 ## Change settings
 
-- **Shutdown thresholds and polling:** edit `apcupsd/settings.conf`, then run `./install.sh --skip-build`. The installer applies these lines on top of Homebrew's default `apcupsd.conf`.
+- **Who shuts the Mac down, and when:** use http://127.0.0.1:9274/shutdown, linked from the dashboards. Choose apcupsd or macOS and set the limits for each. The choices are saved in `apcupsd-control.conf`, override `settings.conf`, and survive a reinstall. macOS can only do it while you are logged in, because the icon bridge that shows it the UPS runs in your login session.
+- **Default thresholds and polling:** edit `apcupsd/settings.conf`, then run `./install.sh --skip-build`. The installer applies these lines on top of Homebrew's default `apcupsd.conf`.
 - **Preview without changing anything:** `./install.sh --stage /tmp/kit-preview` writes every config file into that folder instead.
 
 ## Move history to a new Mac (optional)

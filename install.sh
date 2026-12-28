@@ -65,7 +65,11 @@ render_user_files() {
     [ -e "$conf.pre-kit" ] || cp -p "$conf" "$conf.pre-kit"
   fi
   "$PYTHON" -I "$KIT/lib/apply-settings.py" "$KIT/apcupsd/settings.conf" "$conf"
+  # Keep the choices made on the panel's shutdown settings page
+  local ctl="$ROOT$ETC/apcupsd/apcupsd-control.conf" saved=""
+  if [ -e "$ctl" ]; then saved="$(grep -E '^(SHUTDOWN|BATTERYLEVEL|MINUTES|TIMEOUT) ' "$ctl" || true)"; fi
   render apcupsd/apcupsd-control.conf "$ETC/apcupsd/apcupsd-control.conf"
+  if [ -n "$saved" ]; then printf '%s\n' "$saved" >> "$ctl"; fi
 
   render telegraf/telegraf.conf          "$ETC/telegraf.conf"
   render telegraf/telegraf-apcaccess.sh  "$ETC/telegraf-apcaccess.sh" 755

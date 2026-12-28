@@ -18,6 +18,8 @@ HTTP on 127.0.0.1:9274:
   GET  /control            control panel
   GET  /control/<action>   confirm page for one action
   POST /control/<action>   run it
+  GET  /shutdown           who shuts the Mac down on battery, and at what limits
+  POST /shutdown           save them (apcupsd-control.conf and macOS's UPS limits)
 
 POSTs need the page's form token (and a same-origin Origin header when the
 browser sends one), so another website cannot trigger anything.
@@ -25,6 +27,7 @@ browser sends one), so another website cannot trigger anything.
 import html
 import json
 import os
+import re
 import secrets
 import signal
 import socket
@@ -38,6 +41,8 @@ from urllib.parse import parse_qs
 
 APCACCESS = ["@PREFIX@/sbin/apcaccess", "-u", "-h", "127.0.0.1:3551"]
 CONTROL_SOCKET = "/var/run/apcupsd.ctl"
+CONTROL_CONF = "@PREFIX@/etc/apcupsd/apcupsd-control.conf"
+SETTINGS_SECS = 30  # how often the shutdown settings are re-read for /metrics
 LISTEN = ("127.0.0.1", 9274)
 STATE_FILE = "@PREFIX@/var/ups-energy/state.json"
 GRAFANA_PORT = 3000
@@ -118,10 +123,164 @@ def read_ups():
     return load * nom / 100.0, None
 
 
+# ---------------------------------------------------------------- shutdown settings
+# Limits are ints, or None for off. Durations are in minutes, as on the page.
+
+settings_cache = {"text": ""}
+save_lock = threading.Lock()
+
+
+def apcupsd_settings():
+    """apcupsd's settings in use; "switchable" is False with an apcupsd build
+    that has no shutdown-settings command."""
+    ok, msg = control("shutdown-settings", timeout=5)
+    if ok:
+        v = dict(kv.split("=", 1) for kv in msg.split())
+        def lim(k):
+            n = int(v[k])
+            return n if n > 0 else None
+        secs = lim("timeout")
+        return {"switchable": True, "enabled": v["shutdown"] == "on", "battery": lim("battery"),
+                "minutes": lim("minutes"), "after": secs and max(1, round(secs / 60))}
+    f = apcaccess_fields()
+    def num(k):
+        try:
+            n = int(float(f[k].split()[0]))
+        except (KeyError, ValueError, IndexError):
+            return None
+        return n if n > 0 else None
+    secs = num("MAXTIME")
+    return {"switchable": False, "enabled": True, "battery": num("MBATTCHG"),
+            "minutes": num("MINTIMEL"), "after": secs and max(1, round(secs / 60)), "error": msg}
+
+
+def pmset(*args):
+    try:
+        return subprocess.run(["/usr/bin/pmset", "-g", *args], capture_output=True,
+                              text=True, timeout=5).stdout
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+
+
+def macos_settings():
+    """macOS's UPS limits, and whether macOS can see the UPS at all."""
+    vals = {}
+    for m in re.finditer(r"^\s*(halt\w+)\s+(on|off)\s+(-?\d+)", pmset("ups"), re.M):
+        n = int(m[3])
+        vals[m[1]] = n if m[2] == "on" and n > 0 else None
+    return {"known": len(vals) == 3, "battery": vals.get("haltlevel"),
+            "after": vals.get("haltafter"), "minutes": vals.get("haltremain"),
+            "visible": bool(re.search(r"^\s*-.*present: true", pmset("ps"), re.M))}
+
+
+def refresh_settings_metrics():
+    apc, mac = apcupsd_settings(), macos_settings()
+    use = apc if apc["enabled"] else mac
+    out = []
+    for name, helptext, v in (
+        ("ups_shutdown_by_apcupsd", "1 if apcupsd shuts the Mac down on battery, 0 if it is left to macOS.",
+         int(apc["enabled"])),
+        ("ups_macos_sees_ups", "1 if macOS currently sees the UPS (needed for macOS to shut down).",
+         int(mac["visible"])),
+        ("ups_shutdown_battery_percent", "Battery limit in use, percent; -1 = off.", use["battery"]),
+        ("ups_shutdown_runtime_minutes", "Runtime-left limit in use, minutes; -1 = off.", use["minutes"]),
+        ("ups_shutdown_after_minutes", "Time-on-battery limit in use, minutes; -1 = off.", use["after"]),
+    ):
+        out += [f"# HELP {name} {helptext}", f"# TYPE {name} gauge", f"{name} {-1 if v is None else v}"]
+    with lock:
+        settings_cache["text"] = "\n".join(out) + "\n"
+
+
+def write_control_conf(new):
+    """Replace the shutdown keys in apcupsd-control.conf, keep everything else.
+    Returns the previous content."""
+    with open(CONTROL_CONF) as f:
+        old = f.read()
+    keep = [l for l in old.splitlines()
+            if not l.split() or l.split()[0].upper() not in new]
+    replace_file(CONTROL_CONF, "\n".join(keep + [f"{k} {v}" for k, v in new.items()]) + "\n")
+    return old
+
+
+def replace_file(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+# form field: (label, min, max, unit)
+LIMITS = {
+    "battery": ("Battery charge falls to", 5, 95, "%"),
+    "minutes": ("Runtime left falls to", 1, 240, "min"),
+    "after": ("Time on battery reaches", 1, 240, "min"),
+}
+
+
+def parse_limits(form, who, label):
+    out = {}
+    for key, (text, lo, hi, unit) in LIMITS.items():
+        raw = form.get(f"{who}_{key}", "").strip()
+        if not raw:
+            out[key] = None
+        elif raw.isascii() and raw.isdigit() and lo <= int(raw) <= hi:
+            out[key] = int(raw)
+        else:
+            raise ValueError(f"{label}: “{text}” must be {lo}–{hi} {unit}, or empty for off.")
+    return out
+
+
+def save_shutdown(form):
+    """Apply the form. Returns (ok, message)."""
+    owner = form.get("owner")
+    if owner not in ("apcupsd", "macos"):
+        return False, "Choose who shuts the Mac down."
+    try:
+        apc_new = parse_limits(form, "apc", "apcupsd")
+        mac_new = parse_limits(form, "mac", "macOS")
+    except ValueError as e:
+        return False, f"{e} Nothing was changed."
+    if not any((apc_new if owner == "apcupsd" else mac_new).values()):
+        return False, ("The one in charge needs at least one limit, or nothing would shut the Mac "
+                       "down before the battery runs out. Nothing was changed.")
+    apc, mac = apcupsd_settings(), macos_settings()
+    if not apc["switchable"]:
+        return False, f"The running apcupsd can't change these settings ({apc['error']}). Nothing was changed."
+    if owner == "macos" and not mac["visible"]:
+        return False, ("macOS can't see the UPS right now, so it could not shut the Mac down. "
+                       "Check that the UPS icon bridge is running. Nothing was changed.")
+    if not mac["known"] or any(mac[k] != mac_new[k] for k in LIMITS):
+        ok, msg = control("macos-limits " + " ".join(
+            str(mac_new[k] or "off") for k in ("battery", "after", "minutes")))
+        now = macos_settings()
+        if not ok or any(now[k] != mac_new[k] for k in LIMITS):
+            return False, f"macOS did not take the new limits ({msg}). Who shuts down was not changed."
+    try:
+        old = write_control_conf({
+            "SHUTDOWN": "on" if owner == "apcupsd" else "off",
+            "BATTERYLEVEL": apc_new["battery"] or "off",
+            "MINUTES": apc_new["minutes"] or "off",
+            "TIMEOUT": apc_new["after"] * 60 if apc_new["after"] else "off"})
+    except OSError as e:
+        return False, f"Could not write apcupsd-control.conf ({e}). apcupsd's settings were not changed."
+    ok, msg = control("reload-settings")
+    now = apcupsd_settings()
+    if not ok or now["enabled"] != (owner == "apcupsd") or any(now[k] != apc_new[k] for k in LIMITS):
+        replace_file(CONTROL_CONF, old)
+        control("reload-settings")
+        return False, f"apcupsd did not take the new settings ({msg}). Its previous ones were put back."
+    return True, (f"{'apcupsd' if owner == 'apcupsd' else 'macOS'} now shuts the Mac down on battery. "
+                  "The settings are in use already and stay after a restart.")
+
+
 def poll_loop(stop):
     prev_t, prev_w = None, None
     last_save = time.time()
     last_reason = "starting"
+    last_settings = 0
     while not stop.is_set():
         watts, reason = read_ups()
         now = time.time()
@@ -139,6 +298,12 @@ def poll_loop(stop):
             log(f"not counting: {reason}" if reason else "counting")
             last_reason = reason
         prev_t, prev_w = (now, watts) if watts is not None else (None, None)
+        if now - last_settings >= SETTINGS_SECS:
+            last_settings = now
+            try:
+                refresh_settings_metrics()
+            except Exception as e:  # must never stop the energy counter
+                log(f"shutdown settings not read: {e!r}")
         stop.wait(POLL_SECS)
 
 
@@ -162,7 +327,7 @@ def metrics_text():
             "# TYPE ups_energy_counting gauge",
             f"ups_energy_counting {1 if live['ok'] else 0}",
         ]
-    return "\n".join(lines) + "\n"
+        return "\n".join(lines) + "\n" + settings_cache["text"]
 
 
 # ---------------------------------------------------------------- controls
@@ -217,11 +382,11 @@ ACTIONS = {
 SAVE_WORK = {"restart", "poweroff"}
 
 
-def control(cmd):
+def control(cmd, timeout=30):
     """Send one command to apcupsd's control socket. Returns (ok, message)."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(30)
+            s.settimeout(timeout)
             s.connect(CONTROL_SOCKET)
             s.sendall(cmd.encode() + b"\n")
             data = b""
@@ -303,6 +468,9 @@ PAGE = """<!doctype html>
  td:first-child {{ color:var(--muted); width:9em; padding-right:12px; }}
  .result-ok {{ color:var(--ok); font-weight:600; }}
  .result-err {{ color:var(--danger); font-weight:600; }}
+ input[type=number] {{ width:5.5em; padding:6px 8px; font:inherit; color:var(--fg); background:var(--bg);
+          border:1px solid var(--line); border-radius:6px; }}
+ .limits td:first-child {{ width:auto; vertical-align:middle; }} .limits td:last-child {{ text-align:right; }}
  label {{ display:flex; gap:8px; align-items:flex-start; margin-top:16px; font-size:15px; }}
 </style></head><body><main>
 {body}
@@ -332,10 +500,55 @@ def control_panel(handler):
     status = "".join(f"<tr><td>{html.escape(k)}</td><td>{html.escape(v)}</td></tr>"
                      for k, v in status_rows())
     body = '<div class="card"><h1>UPS controls</h1><table>' + status + "</table>"
-    body += f'<div class="row"><a href="{html.escape(dashboard_url(handler))}">Back to the dashboard</a></div></div>'
+    body += (f'<div class="row"><a class="btn" href="/shutdown">Shutdown settings</a>'
+             f'<a href="{html.escape(dashboard_url(handler))}">Back to the dashboard</a></div></div>')
     for group, buttons in groups.items():
         body += f'<div class="card"><h2>{html.escape(group)}</h2><div class="buttons">{"".join(buttons)}</div></div>'
     return page("UPS controls", body)
+
+
+def limit_card(who, title, note, vals):
+    rows = "".join(
+        f'<tr><td>{html.escape(text)}</td><td><input type="number" name="{who}_{key}" min="{lo}" max="{hi}" '
+        f'step="1" placeholder="off" aria-label="{html.escape(title + ": " + text)}" '
+        f'value="{"" if vals[key] is None else vals[key]}"> {unit}</td></tr>'
+        for key, (text, lo, hi, unit) in LIMITS.items())
+    return (f'<div class="card"><h2>{html.escape(title)}</h2><p class="muted">{note}</p>'
+            f'<table class="limits">{rows}</table></div>')
+
+
+def shutdown_page(handler):
+    apc, mac = apcupsd_settings(), macos_settings()
+    warn = ""
+    if not apc["switchable"]:
+        warn += (f'<p class="result-err">These settings can\'t be changed yet: the running apcupsd '
+                 f'doesn\'t support it ({html.escape(apc["error"])}).</p>')
+    if not mac["visible"]:
+        warn += ('<p class="result-err">macOS can\'t see the UPS right now'
+                 + ("" if apc["enabled"] else ", so nothing would shut this Mac down in a power cut")
+                 + '.</p>')
+    def radio(value, on, text, note):
+        return (f'<label><input type="radio" name="owner" value="{value}"{" checked" if on else ""}>'
+                f'<span>{text}<br><span class="muted">{note}</span></span></label>')
+    body = (
+        f'<form method="post" action="/shutdown">{token_field()}'
+        f'<div class="card"><h1>Shutdown on battery</h1>{warn}'
+        "<p>Who shuts this Mac down in a power cut?</p>"
+        + radio("macos", not apc["enabled"], "macOS",
+                "apcupsd keeps watching the UPS but never shuts the Mac down. Works only while you are "
+                "logged in, because that is when macOS can see the UPS.")
+        + radio("apcupsd", apc["enabled"], "apcupsd",
+                "Also works at the login window. macOS&rsquo;s limits stay active, and whichever limit is "
+                "reached first wins.")
+        + "</div>"
+        + limit_card("mac", "macOS limits", "The same settings as System Settings &rsaquo; Energy &rsaquo; "
+                     "UPS Options. Empty = off.", mac)
+        + limit_card("apc", "apcupsd limits", "Used only while apcupsd is chosen above. It then also shuts "
+                     "down when the UPS itself signals a low battery. Empty = off.", apc)
+        + f'<div class="card"><div class="buttons"><button type="submit"{"" if apc["switchable"] else " disabled"}>'
+        f'Save</button><a class="btn ghost" href="{html.escape(dashboard_url(handler))}">Back to the dashboard</a>'
+        "</div></div></form>")
+    return page("Shutdown on battery", body)
 
 
 def confirm_page(handler, key):
@@ -415,6 +628,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, page("Reset UPS energy", body))
         elif path in ("/", "/control"):
             self.send(200, control_panel(self))
+        elif path == "/shutdown":
+            self.send(200, shutdown_page(self))
         elif path.startswith("/control/") and path[9:] in ACTIONS:
             self.send(200, confirm_page(self, path[9:]))
         else:
@@ -433,6 +648,18 @@ class Handler(BaseHTTPRequestHandler):
                 save_state()
             log(f"energy reset (was {was / 1000:.3f} kWh)")
             return self.send(303, "", extra={"Location": dashboard_url(self)})
+        if path == "/shutdown":
+            if not self.trusted_post(form):
+                return self.send(403, "forbidden (reload the page and try again)\n", "text/plain")
+            with save_lock:
+                ok, msg = save_shutdown(form)
+                refresh_settings_metrics()
+            log(f"shutdown settings: {'OK' if ok else 'FAILED'}: {msg}")
+            body = (f'<div class="card"><h1>Shutdown on battery</h1>'
+                    f'<p class="{"result-ok" if ok else "result-err"}">{"Saved" if ok else "Not saved"}</p>'
+                    f'<p>{html.escape(msg)}</p><div class="row"><a class="btn ghost" href="/shutdown">'
+                    f'Shutdown settings</a><a href="{html.escape(dashboard_url(self))}">Dashboard</a></div></div>')
+            return self.send(200, page("Shutdown on battery", body))
         if path.startswith("/control/") and path[9:] in ACTIONS:
             key = path[9:]
             if not self.trusted_post(form):

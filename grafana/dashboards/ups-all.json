@@ -2398,7 +2398,7 @@
       "title": "UPS controls",
       "description": "Each button opens a confirmation page on this Mac; nothing happens until you confirm there. Red buttons interrupt power or the battery.",
       "gridPos": {
-        "h": 3,
+        "h": 4,
         "w": 24,
         "x": 0,
         "y": 61
@@ -2410,7 +2410,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "<div style=\"padding-top:4px\"><a href=\"http://127.0.0.1:9274/control/selftest\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Battery self-test</a><a href=\"http://127.0.0.1:9274/control/beeper-test\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Beeper test</a><a href=\"http://127.0.0.1:9274/control/calibrate-start\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#d03b3b;color:#ffffff;text-decoration:none;font-weight:600\">Start calibration</a><a href=\"http://127.0.0.1:9274/control/calibrate-stop\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Stop calibration</a><a href=\"http://127.0.0.1:9274/control/mute\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Mute alarms</a><a href=\"http://127.0.0.1:9274/control/restart\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#d03b3b;color:#ffffff;text-decoration:none;font-weight:600\">Restart everything</a><a href=\"http://127.0.0.1:9274/control/poweroff\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#d03b3b;color:#ffffff;text-decoration:none;font-weight:600\">Turn everything off</a><a href=\"http://127.0.0.1:9274/control/cancel-shutdown\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Cancel UPS turn-off</a><a href=\"http://127.0.0.1:9274/control\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">All controls and status</a></div>"
+        "content": "<div style=\"padding-top:4px\"><a href=\"http://127.0.0.1:9274/control/selftest\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Battery self-test</a><a href=\"http://127.0.0.1:9274/control/beeper-test\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Beeper test</a><a href=\"http://127.0.0.1:9274/control/calibrate-start\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#d03b3b;color:#ffffff;text-decoration:none;font-weight:600\">Start calibration</a><a href=\"http://127.0.0.1:9274/control/calibrate-stop\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Stop calibration</a><a href=\"http://127.0.0.1:9274/control/mute\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Mute alarms</a><a href=\"http://127.0.0.1:9274/control/restart\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#d03b3b;color:#ffffff;text-decoration:none;font-weight:600\">Restart everything</a><a href=\"http://127.0.0.1:9274/control/poweroff\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#d03b3b;color:#ffffff;text-decoration:none;font-weight:600\">Turn everything off</a><a href=\"http://127.0.0.1:9274/control/cancel-shutdown\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Cancel UPS turn-off</a><a href=\"http://127.0.0.1:9274/shutdown\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">Shutdown settings</a><a href=\"http://127.0.0.1:9274/control\" style=\"display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:6px;background:#3987e5;color:#ffffff;text-decoration:none;font-weight:600\">All controls and status</a></div>"
       }
     },
     {
@@ -2422,7 +2422,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 64
+        "y": 65
       },
       "panels": []
     },
@@ -2438,7 +2438,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 65
+        "y": 66
       },
       "fieldConfig": {
         "defaults": {
@@ -2509,7 +2509,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 65
+        "y": 66
       },
       "fieldConfig": {
         "defaults": {
@@ -2579,7 +2579,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 65
+        "y": 66
       },
       "fieldConfig": {
         "defaults": {
@@ -2648,7 +2648,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 73
+        "y": 74
       },
       "fieldConfig": {
         "defaults": {
@@ -2717,7 +2717,7 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 73
+        "y": 74
       },
       "fieldConfig": {
         "defaults": {
@@ -2790,7 +2790,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 73
+        "y": 74
       },
       "fieldConfig": {
         "defaults": {
@@ -2853,7 +2853,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 73
+        "y": 74
       },
       "fieldConfig": {
         "defaults": {
@@ -2916,7 +2916,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 77
+        "y": 78
       },
       "fieldConfig": {
         "defaults": {
@@ -2979,7 +2979,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 77
+        "y": 78
       },
       "fieldConfig": {
         "defaults": {
@@ -3039,7 +3039,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 81
+        "y": 82
       },
       "panels": []
     },
@@ -3055,7 +3055,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 82
+        "y": 83
       },
       "fieldConfig": {
         "defaults": {
@@ -3119,7 +3119,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 82
+        "y": 83
       },
       "fieldConfig": {
         "defaults": {
@@ -3182,7 +3182,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 82
+        "y": 83
       },
       "fieldConfig": {
         "defaults": {
@@ -3255,7 +3255,7 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 82
+        "y": 83
       },
       "fieldConfig": {
         "defaults": {
@@ -3329,7 +3329,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 82
+        "y": 83
       },
       "fieldConfig": {
         "defaults": {
@@ -3392,7 +3392,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 82
+        "y": 83
       },
       "fieldConfig": {
         "defaults": {
@@ -3455,7 +3455,7 @@
         "h": 3,
         "w": 24,
         "x": 0,
-        "y": 86
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -3520,7 +3520,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 89
+        "y": 90
       },
       "fieldConfig": {
         "defaults": {
@@ -3590,7 +3590,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 89
+        "y": 90
       },
       "fieldConfig": {
         "defaults": {
@@ -3657,14 +3657,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 97
+        "y": 98
       },
       "panels": []
     },
     {
       "id": 50,
       "type": "stat",
-      "title": "Shut down at battery charge",
+      "title": "apcupsd: shut down at battery charge",
       "datasource": {
         "type": "prometheus",
         "uid": "prom-ups"
@@ -3673,7 +3673,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 98
+        "y": 99
       },
       "fieldConfig": {
         "defaults": {
@@ -3722,12 +3722,13 @@
           "legendFormat": "",
           "refId": "A"
         }
-      ]
+      ],
+      "description": "Not used while macOS is chosen in the shutdown settings."
     },
     {
       "id": 51,
       "type": "stat",
-      "title": "Shut down at runtime left",
+      "title": "apcupsd: shut down at runtime left",
       "datasource": {
         "type": "prometheus",
         "uid": "prom-ups"
@@ -3736,7 +3737,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 98
+        "y": 99
       },
       "fieldConfig": {
         "defaults": {
@@ -3785,12 +3786,13 @@
           "legendFormat": "",
           "refId": "A"
         }
-      ]
+      ],
+      "description": "Not used while macOS is chosen in the shutdown settings."
     },
     {
       "id": 52,
       "type": "stat",
-      "title": "Shut down after on battery",
+      "title": "apcupsd: shut down after on battery",
       "datasource": {
         "type": "prometheus",
         "uid": "prom-ups"
@@ -3799,7 +3801,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 98
+        "y": 99
       },
       "fieldConfig": {
         "defaults": {
@@ -3858,7 +3860,8 @@
           "legendFormat": "",
           "refId": "A"
         }
-      ]
+      ],
+      "description": "Not used while macOS is chosen in the shutdown settings."
     },
     {
       "id": 53,
@@ -3872,7 +3875,7 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 98
+        "y": 99
       },
       "fieldConfig": {
         "defaults": {
@@ -3935,7 +3938,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 98
+        "y": 99
       },
       "fieldConfig": {
         "defaults": {
@@ -3998,7 +4001,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 98
+        "y": 99
       },
       "fieldConfig": {
         "defaults": {
@@ -4058,7 +4061,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 102
+        "y": 103
       },
       "panels": []
     },
@@ -4074,7 +4077,7 @@
         "h": 3,
         "w": 4,
         "x": 0,
-        "y": 103
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -4139,7 +4142,7 @@
         "h": 3,
         "w": 4,
         "x": 4,
-        "y": 103
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -4204,7 +4207,7 @@
         "h": 3,
         "w": 4,
         "x": 8,
-        "y": 103
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -4269,7 +4272,7 @@
         "h": 3,
         "w": 4,
         "x": 12,
-        "y": 103
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -4334,7 +4337,7 @@
         "h": 3,
         "w": 4,
         "x": 16,
-        "y": 103
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -4399,7 +4402,7 @@
         "h": 3,
         "w": 4,
         "x": 20,
-        "y": 103
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -4465,7 +4468,7 @@
         "h": 3,
         "w": 4,
         "x": 0,
-        "y": 106
+        "y": 107
       },
       "fieldConfig": {
         "defaults": {
@@ -4530,7 +4533,7 @@
         "h": 3,
         "w": 4,
         "x": 4,
-        "y": 106
+        "y": 107
       },
       "fieldConfig": {
         "defaults": {
@@ -4595,7 +4598,7 @@
         "h": 3,
         "w": 4,
         "x": 8,
-        "y": 106
+        "y": 107
       },
       "fieldConfig": {
         "defaults": {
@@ -4660,7 +4663,7 @@
         "h": 3,
         "w": 4,
         "x": 12,
-        "y": 106
+        "y": 107
       },
       "fieldConfig": {
         "defaults": {
@@ -4725,7 +4728,7 @@
         "h": 3,
         "w": 4,
         "x": 16,
-        "y": 106
+        "y": 107
       },
       "fieldConfig": {
         "defaults": {
@@ -4791,7 +4794,7 @@
         "h": 3,
         "w": 4,
         "x": 20,
-        "y": 106
+        "y": 107
       },
       "fieldConfig": {
         "defaults": {

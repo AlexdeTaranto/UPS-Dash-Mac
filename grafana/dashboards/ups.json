@@ -205,10 +205,38 @@
             "uid": "prom-ups"
           },
           "expr": "max(apcupsd_input_voltage)",
-          "legendFormat": "__auto",
+          "legendFormat": "value",
           "refId": "A",
           "range": true,
           "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(apcupsd_input_voltage)",
+          "legendFormat": "value",
+          "refId": "B",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Time",
+                "desc": false
+              }
+            ]
+          }
         }
       ]
     },
@@ -272,10 +300,38 @@
             "uid": "prom-ups"
           },
           "expr": "max(apcupsd_load_watts)",
-          "legendFormat": "__auto",
+          "legendFormat": "value",
           "refId": "A",
           "range": true,
           "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(apcupsd_load_watts)",
+          "legendFormat": "value",
+          "refId": "B",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Time",
+                "desc": false
+              }
+            ]
+          }
         }
       ]
     },
@@ -339,10 +395,38 @@
             "uid": "prom-ups"
           },
           "expr": "max(apcupsd_battery_charge_percent)",
-          "legendFormat": "__auto",
+          "legendFormat": "value",
           "refId": "A",
           "range": true,
           "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(apcupsd_battery_charge_percent)",
+          "legendFormat": "value",
+          "refId": "B",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Time",
+                "desc": false
+              }
+            ]
+          }
         }
       ]
     },
@@ -406,10 +490,38 @@
             "uid": "prom-ups"
           },
           "expr": "max(apcupsd_time_left_minutes)",
-          "legendFormat": "__auto",
+          "legendFormat": "value",
           "refId": "A",
           "range": true,
           "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(apcupsd_time_left_minutes)",
+          "legendFormat": "value",
+          "refId": "B",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Time",
+                "desc": false
+              }
+            ]
+          }
         }
       ]
     },
@@ -541,10 +653,38 @@
             "uid": "prom-ups"
           },
           "expr": "max(ups_energy_since_reset_wh) / 1000",
-          "legendFormat": "__auto",
+          "legendFormat": "value",
           "refId": "A",
           "range": true,
           "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(ups_energy_since_reset_wh) / 1000",
+          "legendFormat": "value",
+          "refId": "B",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Time",
+                "desc": false
+              }
+            ]
+          }
         }
       ]
     },
@@ -725,6 +865,377 @@
       }
     },
     {
+      "id": 20,
+      "type": "stat",
+      "title": "Shuts the Mac down on battery",
+      "description": "Who shuts this Mac down in a power cut. Click to change it. Red means it is left to macOS, but macOS can't see the UPS.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom-ups"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 11
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "macOS",
+                  "color": "#3987e5",
+                  "index": 0
+                },
+                "1": {
+                  "text": "apcupsd",
+                  "color": "#3987e5",
+                  "index": 1
+                },
+                "2": {
+                  "text": "macOS can't see UPS",
+                  "color": "#d03b3b",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#3987e5",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No data",
+          "custom": {},
+          "links": [
+            {
+              "title": "Change shutdown settings",
+              "url": "http://127.0.0.1:9274/shutdown",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "showPercentChange": false,
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(ups_shutdown_by_apcupsd) + 2 * (max(ups_shutdown_by_apcupsd) == bool 0) * (max(ups_macos_sees_ups) == bool 0)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "links": [
+        {
+          "title": "Change shutdown settings",
+          "url": "http://127.0.0.1:9274/shutdown",
+          "targetBlank": false
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "Shut down at battery charge",
+      "description": "Limit in use, from whichever of macOS or apcupsd is in charge. Click to change it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom-ups"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 11
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Off",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#3987e5",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No data",
+          "custom": {},
+          "links": [
+            {
+              "title": "Change shutdown settings",
+              "url": "http://127.0.0.1:9274/shutdown",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "showPercentChange": false,
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(ups_shutdown_battery_percent)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "links": [
+        {
+          "title": "Change shutdown settings",
+          "url": "http://127.0.0.1:9274/shutdown",
+          "targetBlank": false
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "stat",
+      "title": "Shut down at runtime left",
+      "description": "Limit in use, from whichever of macOS or apcupsd is in charge. Click to change it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom-ups"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 11
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Off",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#3987e5",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No data",
+          "custom": {},
+          "links": [
+            {
+              "title": "Change shutdown settings",
+              "url": "http://127.0.0.1:9274/shutdown",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "showPercentChange": false,
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(ups_shutdown_runtime_minutes)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "links": [
+        {
+          "title": "Change shutdown settings",
+          "url": "http://127.0.0.1:9274/shutdown",
+          "targetBlank": false
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "stat",
+      "title": "Shut down after time on battery",
+      "description": "Limit in use, from whichever of macOS or apcupsd is in charge. Click to change it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom-ups"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 11
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Off",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#3987e5",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No data",
+          "custom": {},
+          "links": [
+            {
+              "title": "Change shutdown settings",
+              "url": "http://127.0.0.1:9274/shutdown",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "showPercentChange": false,
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom-ups"
+          },
+          "expr": "max(ups_shutdown_after_minutes)",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "links": [
+        {
+          "title": "Change shutdown settings",
+          "url": "http://127.0.0.1:9274/shutdown",
+          "targetBlank": false
+        }
+      ]
+    },
+    {
       "id": 7,
       "type": "state-timeline",
       "title": "Power source over time",
@@ -736,7 +1247,7 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 11
+        "y": 15
       },
       "fieldConfig": {
         "defaults": {
@@ -832,7 +1343,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 15
+        "y": 19
       },
       "fieldConfig": {
         "defaults": {
@@ -958,7 +1469,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 15
+        "y": 19
       },
       "fieldConfig": {
         "defaults": {
@@ -1042,7 +1553,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 23
+        "y": 27
       },
       "fieldConfig": {
         "defaults": {
@@ -1117,7 +1628,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 23
+        "y": 27
       },
       "fieldConfig": {
         "defaults": {
@@ -1196,7 +1707,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 31
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -1275,7 +1786,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 31
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -1351,7 +1862,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 31
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
